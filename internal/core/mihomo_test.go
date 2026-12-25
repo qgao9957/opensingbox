@@ -1,11 +1,26 @@
 package core
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/qgao9957/opensingbox/internal/store"
 )
+
+// fakeMihomo 在临时根下放一个「会报指定版本号」的 mihomo，用于 naive 能力探测。
+func fakeMihomo(t *testing.T, ver string) {
+	t.Helper()
+	bin := filepath.Join(store.Root(), "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho 'Mihomo Meta v" + ver + " linux amd64'\n"
+	if err := os.WriteFile(filepath.Join(bin, "mihomo"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func naiveNode() store.Node {
 	return store.Node{
@@ -47,6 +62,7 @@ func TestSingBoxSkipsNaiveNode(t *testing.T) {
 
 func TestBuildMihomoWithNaive(t *testing.T) {
 	t.Setenv("OPENSINGBOX_ROOT", t.TempDir())
+	fakeMihomo(t, "1.19.36")
 	s := store.Default()
 	s.Core = store.CoreMihomo
 	s.Nodes = []store.Node{
@@ -136,5 +152,25 @@ func TestYAMLEncoding(t *testing.T) {
 `
 	if got != want {
 		t.Errorf("YAML 输出不符合预期\n得到：\n%s\n期望：\n%s", got, want)
+	}
+}
+
+// 1.19.35 及更早没有 naive 出站，写进配置会让整个内核 fatal，所以必须跳过。
+func TestBuildMihomoNaiveSkippedOnOldCore(t *testing.T) {
+	t.Setenv("OPENSINGBOX_ROOT", t.TempDir())
+	fakeMihomo(t, "1.19.35")
+	s := store.Default()
+	s.Core = store.CoreMihomo
+	s.Nodes = []store.Node{naiveNode()}
+	s.Selected = "NA"
+	root, skipped, err := BuildMihomo(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped) != 1 || skipped[0] != "NA" {
+		t.Fatalf("旧版 mihomo 应跳过 naive：%v", skipped)
+	}
+	if b := string(encodeYAML(root)); strings.Contains(b, `"type": "naive"`) {
+		t.Errorf("旧版 mihomo 的配置里不该出现 naive：\n%s", b)
 	}
 }

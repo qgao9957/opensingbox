@@ -25,7 +25,7 @@
 
 - **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
 - **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
-- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 是原生实现，直接能跑；sing-box 从 1.13.0 起也有 naive 出站（编译标签 `with_naive_outbound`），但它要调 Chromium 的 cronet 动态库，官方 Linux 包缺库、加载即 FATAL。所以面板会先用当前二进制试跑一次 naive 配置，探到能用才把这类节点写进 sing-box 配置，否则跳过并提示。
+- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），只是要调 Chromium 的 cronet 动态库，官方 Linux 包缺库、加载即 FATAL。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
 - **三种代理模式**：规则代理 / 全局代理 / 直连，面板点一下就切，也可以 `opensingbox mode global`。
 - **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
@@ -162,7 +162,7 @@ opensingbox logs            # 看内核日志末尾
 | 配置 | `data/sing-box.json` | `data/mihomo.yaml` |
 | 分流规则 | GeoSite-CN / GeoIP-CN 规则集 | `GEOSITE,cn` / `GEOIP,CN` |
 | ss / vmess / vless / trojan / hysteria2 / tuic | ✅ | ✅ |
-| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+），但依赖 cronet 动态库；官方 Linux 包缺库，探测不通过时这些节点会被跳过 | ✅ 原生实现，不依赖 cronet |
+| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+），但依赖 cronet 动态库；官方 Linux 包缺库，探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
 
 切换方式两种，效果一样：
 
@@ -173,7 +173,7 @@ opensingbox core use mihomo     # 命令行
 面板「概览 → 内核」下拉选 mihomo 再点「切换内核」，或者「设置 → 当前内核」里改，保存后自动重启内核。
 
 切换前会先校验目标二进制在不在、新配置能不能过 `-t` 校验，校验不过就不切，避免把好好的网络弄断。
-导入订阅时如果发现 naive 节点而当前是 sing-box，命令行和面板都会提示有几个节点被跳过。
+导入订阅时如果发现 naive 节点、而当前内核跑不了它们（sing-box 缺 cronet，或 mihomo 低于 1.19.36），命令行和面板都会提示有几个节点被跳过。
 
 ## 代理模式：规则 / 全局 / 直连
 
@@ -293,12 +293,19 @@ sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三�
 
 **订阅里有 naive 节点，导入后连不上？**
 
-naive 在 sing-box 侧是「有出站但要有 cronet 库」：1.13.0 起编进了 `with_naive_outbound`，
-可官方 Linux 发行包不带 libcronet，配置一加载就 `cronet: library not found` 然后 FATAL 退出。
-所以面板会先探测当前 `bin/sing-box`：探不过就在 sing-box 下跳过这些节点（其它协议不受影响），
-想立刻用就 `opensingbox core use mihomo`——mihomo 的 naive 是原生实现，直接能跑。
-如果你换上了带 cronet 的 sing-box（官方 Windows / Android 包，或自己带库编译的版本），
-探测会自动通过，naive 节点就会进 sing-box 的策略组。
+两个内核的情况不一样，面板对每个内核分别探测：
+
+- **mihomo（推荐）**：1.19.36 起原生支持基于 naive 的出站，纯 Go 实现，不用 cronet。
+  1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让内核直接
+  `fatal Parse config error: unsupport proxy type: naive`——整个内核起不来，不是跳过该节点。
+  所以面板会先读 `mihomo -v` 判版本，低于 1.19.36 就跳过这些节点并提示。
+  注意 `mihomo -t` 对旧版也会报 `test is successful`，不能拿它当判据。
+- **sing-box**：1.13.0 起编进了 `with_naive_outbound`，但官方 Linux 发行包不带 libcronet，
+  配置一加载就 `cronet: library not found` 然后 FATAL 退出。面板会拿当前 `bin/sing-box`
+  试跑一份最小 naive 配置来判定，探不过就在 sing-box 下跳过这些节点（其它协议不受影响）。
+
+把 `bin/mihomo` 换成 1.19.36+，或把 `bin/sing-box` 换成带 cronet 的版本（官方 Windows / Android 包，
+或自己带库编译），探测会自动通过，naive 节点就会进对应内核的策略组，不用改配置。
 
 **切到 mihomo 报「mihomo 内核没有安装」？**
 

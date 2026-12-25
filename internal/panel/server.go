@@ -224,15 +224,17 @@ func (sv *Server) status() map[string]any {
 		"nodes_mihomo": mihomoOnly,
 		// 当前 bin/sing-box 是否带得动 naive（需 cronet 库）。false 时 sing-box 下 naive 节点会被跳过。
 		"naive_singbox": core.NaiveSupported(),
-		"subs":          len(s.Subs),
-		"sub_token":     s.SubToken != "",
-		"sub_path":      s.SubPath(),
-		"sub_url":       s.SubURL,
-		"sub_updated":   s.SubUpdated,
-		"selected":      s.Selected,
-		"init":          svc.Kind(),
-		"root":          store.Root(),
-		"version":       Version,
+		// 当前 bin/mihomo 是否 >= 1.19.36（naive 出站从该版本才加入）。false 时 mihomo 下 naive 节点会被跳过。
+		"naive_mihomo": core.MihomoNaiveSupported(),
+		"subs":         len(s.Subs),
+		"sub_token":    s.SubToken != "",
+		"sub_path":     s.SubPath(),
+		"sub_url":      s.SubURL,
+		"sub_updated":  s.SubUpdated,
+		"selected":     s.Selected,
+		"init":         svc.Kind(),
+		"root":         store.Root(),
+		"version":      Version,
 	}
 }
 
@@ -716,6 +718,18 @@ func orDefaultStr(v, def string) string {
 	return v
 }
 
+// nodeUsable 判断节点在当前内核下能不能用：naive 类要看内核自身有没有这个能力，
+// mihomo 要 1.19.36+，sing-box 要有 cronet 库。
+func nodeUsable(kind string, n store.Node) bool {
+	if !n.NeedsMihomo() {
+		return true
+	}
+	if kind == store.CoreMihomo {
+		return core.MihomoNaiveSupported()
+	}
+	return core.NaiveSupported()
+}
+
 func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
 	kind := store.NormalizeCore(s.Core)
@@ -724,7 +738,7 @@ func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		item := map[string]any{
 			"tag": n.Tag, "type": n.Type, "server": n.Server,
 			"selected": n.Tag == s.Selected,
-			"usable":   !n.NeedsMihomo() || kind == store.CoreMihomo || core.NaiveSupported(),
+			"usable":   nodeUsable(kind, n),
 		}
 		if n.NeedsMihomo() {
 			item["requires"] = "naive"

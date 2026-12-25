@@ -1,7 +1,7 @@
 package core
 
 // mihomo 配置生成：同样的设置、同样的节点，编成 mihomo 的 YAML。
-// 存在的意义：策略组与规则写法不同；另外 naive 在 mihomo 是原生实现，不依赖 cronet。
+// 存在的意义：策略组与规则写法不同；另外 naive 在 mihomo 是原生实现（1.19.36+），不依赖 cronet。
 // （sing-box 从 1.13 起也有 naive 出站，但运行时要有 cronet 动态库，见 cronet.go）
 
 import (
@@ -126,6 +126,11 @@ func mihomoProxies(s *store.Settings) ([]any, []string, []string) {
 	var skipped []string
 	for _, n := range s.Nodes {
 		if n.Tag == "" || n.Outbound == nil {
+			continue
+		}
+		// naive 要 mihomo 1.19.36+ 才认识；旧版写进配置是整个内核 fatal 起不来。
+		if n.NeedsMihomo() && !MihomoNaiveSupported() {
+			skipped = append(skipped, n.Tag)
 			continue
 		}
 		p, ok := toMihomoProxy(n)

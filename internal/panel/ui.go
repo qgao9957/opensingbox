@@ -256,7 +256,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
             <option value="mihomo">mihomo</option>
           </select>
           <button class="btn" id="core-apply">切换内核</button>
-          <span class="hint" id="core-hint">naive 节点：mihomo 原生支持；sing-box 需要 cronet 库</span>
+          <span class="hint" id="core-hint">naive 节点：mihomo 1.19.36+ 原生支持；sing-box 需要 cronet 库</span>
         </div>
         <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
           <span class="hint">代理模式</span>
@@ -352,7 +352,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         <table><thead><tr><th style="width:26px"></th><th>名称</th><th>协议</th><th>服务器</th></tr></thead>
         <tbody id="node-body"></tbody></table>
         <p class="hint" id="node-empty" style="display:none;margin:10px 0 0">还没有节点，先去「订阅」导入。</p>
-        <p class="hint" style="margin:10px 0 0">绿点表示当前策略组正在使用该节点；切换优先走 Clash API 热切换，不重启内核。标「需 cronet」的是 naive 节点：mihomo 内核直接能用，sing-box 要换成带 cronet 库的构建。</p>
+        <p class="hint" style="margin:10px 0 0">绿点表示当前策略组正在使用该节点；切换优先走 Clash API 热切换，不重启内核。标「需 mihomo/cronet」的是 naive 节点：mihomo 要 1.19.36 以上（旧版会整个内核起不来），sing-box 要换成带 cronet 库的构建。</p>
       </div>
     </section>
 
@@ -467,12 +467,16 @@ async function loadStatus(){
       if(o){o.disabled=!c.installed;o.textContent=c.name+(c.installed?'':'（未安装）')}
     });
   });
-  if(s.core!=='mihomo'&&!s.naive_singbox){
-    $('#core-hint').textContent=s.nodes_mihomo>0?'有 '+s.nodes_mihomo+' 个 naive 节点当前内核跑不了：切 mihomo 内核，或换成带 cronet 的 sing-box':'当前 sing-box 缺 cronet 库，naive 节点会被跳过；切 mihomo 即可用';
+  if(s.core==='mihomo'&&!s.naive_mihomo){
+    $('#core-hint').textContent=s.nodes_mihomo>0?'有 '+s.nodes_mihomo+' 个 naive 节点跑不了：当前 mihomo 低于 1.19.36，升级后即可用':'当前 mihomo 低于 1.19.36，naive 节点会被跳过';
+  }else if(s.core!=='mihomo'&&!s.naive_singbox){
+    $('#core-hint').textContent=s.nodes_mihomo>0?'有 '+s.nodes_mihomo+' 个 naive 节点当前内核跑不了：换成带 cronet 的 sing-box，或升级 mihomo 后切过去':'当前 sing-box 缺 cronet 库，naive 节点会被跳过';
+  }else if(s.core==='mihomo'&&s.naive_mihomo){
+    $('#core-hint').textContent='当前 mihomo 原生支持 naive（1.19.36+）';
   }else if(s.core!=='mihomo'&&s.naive_singbox){
     $('#core-hint').textContent='当前 sing-box 支持 naive（cronet 可用）';
   }else{
-    $('#core-hint').textContent='naive 节点：mihomo 原生支持；sing-box 需要 cronet 库';
+    $('#core-hint').textContent='naive 节点：mihomo 1.19.36+ 原生支持；sing-box 需要 cronet 库';
   }
   // 代理模式：侧栏 + 概览分段按钮 + 设置页下拉
   store_mode=s.mode||'rule';

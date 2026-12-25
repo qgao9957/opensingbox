@@ -137,7 +137,7 @@ func cmdStatus() error {
 	fmt.Printf("内核版本  : %s\n", or(ver, "-"))
 	fmt.Printf("代理模式  : %s（%s）\n", store.ModeLabel(s.Mode), store.NormalizeMode(s.Mode))
 	fmt.Printf("面板端口  : %d\n", s.PanelPort)
-	fmt.Printf("节点数    : %d（其中 %d 个 naive：mihomo 原生支持，sing-box 需 cronet）\n", len(s.Nodes), countMihomoOnly(s))
+	fmt.Printf("节点数    : %d（其中 %d 个 naive：mihomo 1.19.36+ 原生支持，sing-box 需 cronet）\n", len(s.Nodes), countMihomoOnly(s))
 	fmt.Printf("订阅更新  : %s\n", or(s.SubUpdated, "-"))
 	fmt.Printf("当前选择  : %s\n", or(s.Selected, "auto"))
 	return nil
@@ -288,7 +288,11 @@ func cmdSub(args []string) error {
 	if n := countMihomoOnly(s); n > 0 {
 		if store.NormalizeCore(s.Core) == store.CoreSingBox && !core.NaiveSupported() {
 			fmt.Printf("提示：当前 sing-box 缺 cronet 库，%d 个 naive 节点会被跳过\n", n)
-			fmt.Println("      要立刻用它们：opensingbox core use mihomo（mihomo 的 naive 是原生实现）")
+			fmt.Println("      要立刻用它们：换成 1.19.36+ 的 mihomo，再 opensingbox core use mihomo")
+		}
+		if store.NormalizeCore(s.Core) == store.CoreMihomo && !core.MihomoNaiveSupported() {
+			fmt.Printf("提示：当前 mihomo 低于 %s，%d 个 naive 节点会被跳过\n", core.MihomoNaiveVer, n)
+			fmt.Println("      换 1.19.36+ 的 mihomo 二进制后会自动生效（旧版遇到 naive 是内核直接起不来，所以先跳过）")
 		}
 	}
 	if err := core.Check(store.ConfigPathFor(s.Core)); err != nil {

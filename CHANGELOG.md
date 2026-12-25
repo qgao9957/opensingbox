@@ -2,6 +2,18 @@
 
 ## 未发布
 
+**naive 支持的准确性**
+
+- 更正并细化 naive 支持判定：mihomo 是纯 Go 原生实现（`metacubex/naiveproxy-go`），但 naive 出站是 **1.19.36**
+  才加入的；1.19.35 及更早遇到 `type: naive` 是 `fatal: unsupport proxy type: naive`，整个内核起不来。
+  因此新增 `MihomoNaiveSupported()`：读 `mihomo -v` 的版本号，低于 1.19.36 就跳过 naive 节点。
+  这里不能用 `mihomo -t` 判断——旧版对 naive 配置也会返回 `test is successful`。
+- sing-box 侧沿用 `NaiveSupported()`（试跑最小 naive 配置的 `check`）：官方 Linux 包编了 `with_naive_outbound`
+  但缺 libcronet，`check` 直接 FATAL，所以只能探。
+- `/api/status` 新增 `naive_mihomo`（当前 mihomo 是否 ≥1.19.36），与 `naive_singbox` 并列；
+  `/api/nodes` 的 `usable` 改为按当前内核判断（mihomo 看版本、sing-box 看 cronet），`requires` 仍为 `naive`。
+- 面板与命令行文案改成按内核分别提示（升级 mihomo / 换带 cronet 的 sing-box），不再笼统说「mihomo 原生支持」。
+
 **代理模式**
 
 - 新增三种代理模式：规则代理 `rule`（默认）、全局代理 `global`、直连 `direct`。

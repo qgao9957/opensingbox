@@ -16,7 +16,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（naive 类节点数）、`naive_singbox`（当前 sing-box 能否跑 naive，即 cronet 是否可用）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
+| GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（naive 类节点数）、`naive_singbox`（当前 sing-box 能否跑 naive，即 cronet 是否可用）、`naive_mihomo`（当前 mihomo 是否 ≥1.19.36，naive 出站从该版本加入）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
 | GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN |
 | PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
 
@@ -53,11 +53,16 @@
 按新内核渲染配置 → 用对应内核校验（`sing-box check` / `mihomo -t`）→ 重启 `opensingbox` 服务。
 服务本身跑的是 `opensingbox core run`，所以切内核不需要改 systemd / procd 单元。
 
-naive 节点（`naive` / `naive+https` / `naive+quic`）：mihomo 原生支持；sing-box 虽然从 1.13.0 起有 naive 出站
-（`with_naive_outbound`），但运行时依赖 cronet 动态库，官方 Linux 包缺库会 FATAL。
-面板会拿当前 `bin/sing-box` 试跑一份最小 naive 配置来判定，`/api/status` 的 `naive_singbox` 就是这个结果：
-为 `false` 时 sing-box 渲染会跳过 naive 节点，`/api/nodes` 里它们 `usable=false`、`requires="naive"`；
-换成带 cronet 的 sing-box 后 `naive_singbox` 变 `true`，naive 就会进 sing-box 的策略组。
+naive 节点（`naive` / `naive+https` / `naive+quic`）按内核分别判定：
+
+- mihomo：1.19.36 起原生支持（纯 Go，不依赖 cronet）；1.19.35 及更早没有该出站，配置含 naive 会
+  `fatal: unsupport proxy type: naive`。面板读 `mihomo -v` 判版本，结果放在 `/api/status` 的 `naive_mihomo`。
+- sing-box：1.13.0 起有 naive 出站（`with_naive_outbound`），但依赖 cronet 动态库，官方 Linux 包缺库会 FATAL。
+  面板拿当前 `bin/sing-box` 试跑一份最小 naive 配置判定，结果放在 `naive_singbox`。
+
+对应内核的字段为 `false` 时，该内核渲染会跳过 naive 节点，`/api/nodes` 里它们 `usable=false`、`requires="naive"`；
+换用满足条件的二进制后字段变 `true`，naive 就会进策略组。注意 `mihomo -t` 对旧版也会报 `test is successful`，
+不能用它判断 naive 是否可用。
 
 ## 代理模式
 
