@@ -1,182 +1,214 @@
 # opensingbox
 
-用 **sing-box** 内核加一个自带的面板，把一台路由器 / 小主机变成透明代理网关。
-面板、安装脚本、目录布局、服务名全部按 `opensingbox` 这套命名从零写的。
+[![release](https://github.com/qgao9957/opensingbox/actions/workflows/release.yml/badge.svg)](https://github.com/qgao9957/opensingbox/actions/workflows/release.yml)
 
-- **内核**：[sing-box](https://github.com/SagerNet/sing-box)（GPL-3.0），直接用官方发行版，不魔改
-- **前端**：[zashboard](https://github.com/Zephyruso/zashboard)（MIT），直接用官方发行版静态文件
-- **面板 / CLI / 安装脚本**：本仓库自己写的（MIT）
+把 **sing-box** 变成「装完就能用」的路由器 / 旁路由透明代理：一条命令装完内核、面板、网页前端和分流规则，
+开箱就是 TUN 全局代理 + 国内外分流，网页上管订阅、切节点、看日志。
 
-安装路径 `/opt/opensingbox`、系统服务 `opensingbox` 与 `opensingbox-panel`、命令 `opensingbox`、默认面板端口 **2080**。
+![opensingbox 概览](https://raw.githubusercontent.com/qgao9957/opensingbox/main/docs/pic/panel-overview.png)
 
-> 这个项目**不是**任何闭源项目的改名版本，也不含任何闭源二进制。
-> 全部组件要么取官方开源发行版，要么是本仓库自己写的 MIT 代码，可以自由 fork、改名、二次发布。
+> 截图取自脚本装完后的真实的默认状态。
 
-## 它做什么
+## 为什么会有这个项目
 
+市面上很多路由器代理面板很好用，但安装脚本跟面板是紧耦合的：想改个服务名、换个目录、拿自己的名字发布，
+就得改人家一堆东西。opensingbox 把两层拆开：
+
+- **内核层**：直接用 SagerNet 官方发行的 sing-box，不魔改、不分叉，升级就是换个二进制。
+- **前端层**：直接用 zashboard 官方发行的前端，不魔改。
+- **胶水层**（这个仓库）：Go 写的面板 + 安装脚本 + 服务定义，全部自写，MIT 许可，改名就能发行。
+
+所以它天生就是可改名、可重打包的：把 `opensingbox` 换成你的名字，构建出来就是你自己的项目。
+
+## 功能
+
+- **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
+- **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
+- **国内外分流**：GeoSite-CN / GeoIP-CN 直连，其余走代理；局域网与 DHCP 自动绕过。
+- **自带面板**：左侧导航 + 卡片式控制台，概览 / 订阅 / 节点 / 设置 / 日志五页，默认端口 `3323`。
+- **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic。
+- **节点热切换**：走 Clash API 切策略组，不重启内核、不断已建立连接。
+- **zashboard 前端**：`/ui/` 直接托管官方前端，同源反代 Clash API，登录态共享。
+- **可改名发行**：目录、服务名、命令、TUN 接口名全部带 `opensingbox` 前缀，改一处就能换成你的名字。
+
+## 快速开始
+
+> 先发一版 Release：Actions 需要先有 `v0.1.0` 标签才会构建出面板二进制，安装脚本默认从最新发行版下载。
+> 还没发版就想装，可以本地 `go build -o opensingbox ./cmd/opensingbox`，然后用 `--panel-file` 指定。
+
+Debian / Ubuntu（root 或 sudo）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sudo sh
 ```
- 局域网设备 ──► TUN(tun-in / opensingbox0) ──► sing-box 路由 ──► 节点（订阅导入）
-                        │                          │
-                        └── DNS(dns-direct/dns-proxy) ── 规则集分流：GeoSite-CN / GeoIP-CN 直连
-                                                   │
-              Clash API(127.0.0.1:9090) ◄──── 面板(2080) ────► zashboard 前端 /ui/
-```
 
-- **一条命令装完**：自动识别 OpenWrt / Debian / Ubuntu、x86_64 / aarch64，自动装依赖、拉内核、拉前端、写配置、起服务。
-- **订阅导入**：面板里填订阅链接或直接粘分享链接，支持 `ss` / `vmess` / `vless`（含 REALITY）/ `trojan` / `hysteria2` / `tuic`，整段 base64 订阅也能解析。
-- **分流**：内置 sing-box 官方 `rule_set`（GeoSite-CN / GeoIP-CN 直连，其余走策略组），DNS 也按同一套规则分直连 / 代理。
-- **两套界面**：`/admin` 是自带的轻量控制台（状态、订阅、节点切换、端口、DNS、改密码、日志）；`/ui/` 是 zashboard，走面板反代的 Clash API。
-- **命令行**：`opensingbox status / port / sub / core / config / logs / update / uninstall`。
-
-## 支持的平台
-
-| 系统 | 架构 | 服务管理 | 说明 |
-| --- | --- | --- | --- |
-| OpenWrt / iStoreOS 24+ | x86_64、aarch64 | procd | 主路由、旁路由都行；旁路由要关掉 LAN 口的 DHCP，终端网关指向本机 |
-| Debian 12 / Ubuntu 22.04、24.04 | x86_64、aarch64 | systemd | 旁路由或只给本机用；没有 LuCI 页面 |
-
-最低要求：**256 MB 内存、约 250 MB 可用存储**（内核 + 前端 + 日志）。
-
-## 安装
-
-> **前提：仓库里得先有一个 Release**（比如 `v0.1.0`）。安装脚本的面板二进制是从
-> `releases/latest/download/opensingbox-linux-<arch>` 取的，打一次标签才有。
-> 还没发布时，先 `go build` 出二进制，再用下面的 `--panel-file` 离线安装。
-
-SSH 以 root 登录后执行：
+OpenWrt（root）：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
 ```
 
-第一次发布 Release（打 `v*` 标签即触发 Actions 自动构建并上传二进制）：
+装完打开 `http://<路由器IP>:3323`，设置面板密码就能用。
+
+常用参数：
+
+```sh
+sudo sh install.sh --port 8080              # 换面板端口
+sudo sh install.sh --mirror https://ghfast.top   # GitHub 下载慢时加加速前缀
+sudo sh install.sh --panel-file ./opensingbox    # 离线：用本地编译的面板
+sudo sh install.sh --singbox-file ./sing-box    # 离线：用本地 sing-box
+```
+
+## 面板
+
+自带控制台是一个单页应用，左侧导航分五页：
+
+| 页面 | 内容 |
+| --- | --- |
+| 概览 | 内核状态 / 版本、节点数、面板端口、启停重启、当前策略、TUN 与入口地址 |
+| 订阅 | 订阅链接拉取、粘贴分享链接解析、当前订阅信息 |
+| 节点 | 节点表格与当前选择，一键热切换 |
+| 设置 | 面板端口、DNS 上游、TUN 网段、修改密码 |
+| 日志 | 内核日志末尾若干行 |
+
+需要看实时流量、连接、规则命中明细，就点右上角进 `/ui/`（zashboard）。
+
+## 它到底装了什么
+
+安装脚本会把三类东西组装到一个目录里，彼此不混改：
+
+```
+/opt/opensingbox/
+├── bin/
+│   ├── sing-box          # SagerNet 官方发行版二进制（GPL-3.0）
+│   └── opensingbox       # 本仓库构建的面板 + CLI（MIT）
+├── data/
+│   ├── sing-box.json     # 自动生成的运行配置
+│   ├── settings.json     # 面板设置：端口、密码散列、订阅、节点、DNS、TUN
+│   └── ruleset/          # geosite-cn.srs / geoip-cn.srs（安装时下载到本地）
+├── logs/
+│   ├── core.log
+│   └── panel.log
+└── panel/
+    └── web/              # zashboard 官方前端（MIT）
+```
+
+服务（OpenWrt 用 procd，Debian/Ubuntu 用 systemd，名字一样）：
+
+| 服务 | 作用 |
+| --- | --- |
+| `opensingbox` | 跑 `sing-box run -c data/sing-box.json` |
+| `opensingbox-panel` | 跑 `opensingbox panel`，监听面板端口 |
+
+命令行：
+
+```sh
+opensingbox status          # 内核状态、版本、面板端口
+opensingbox port            # 当前面板端口
+opensingbox password        # 重设面板密码
+opensingbox sub <url>       # 命令行导入订阅
+opensingbox core restart    # 重启内核
+opensingbox config render   # 只生成并校验配置
+opensingbox logs            # 看内核日志末尾
+```
+
+## 网络模型
+
+```
+                 ┌──────────────────────────────┐
+   局域网 / 本机  │  TUN opensingbox0 172.19.0.1/30 │
+                 └──────────────┬───────────────┘
+                                │ sing-box 路由
+            ┌───────────────────┼───────────────────┐
+      geosite-cn / geoip-cn   私网 / .lan 后缀      其他流量
+            │                   │                   │
+         直连出站             直连出站         策略组 proxy
+                                                    │
+                                            auto（自动优选）
+                                             或手动指定节点
+```
+
+- 入口：TUN 接口接管整机流量；另开 `127.0.0.1:7890` mixed 入口，方便本机程序单独指向。
+- DNS：直连 DNS（默认 `223.5.5.5`）与代理 DNS（默认 DoH `https://1.1.1.1/dns-query`）分开，
+  国内域名用直连 DNS 解析，避免 CDN 被解析到海外节点。
+- Clash API：只监听 `127.0.0.1:9090`，不对外；面板反代它给前端用。
+
+## 系统与架构
+
+| 系统 | 状态 | 说明 |
+| --- | --- | --- |
+| Debian / Ubuntu | ✅ | systemd，自动补 nftables、iproute2、ca-certificates |
+| OpenWrt（opkg） | ✅ | procd 服务，自动补 kmod-tun、ip-full |
+| OpenWrt 衍生（apk） | ✅ | 如 OpenWrt 24.10+ / ImmortalWrt，用 apk 装依赖 |
+| Alpine 等其它 Linux | ⚠️ | 有 systemd 或 procd 才能装服务；否则用 `--no-service` 手动起 |
+| 容器 / WSL | ⚠️ | 无 systemd 时用 `OPENSINGBOX_INIT=systemd --no-service` 调试，TUN 需要 `--privileged` |
+| macOS / Windows | ❌ | 不做支持，直接跑 sing-box 官方客户端 |
+
+| 架构 | 状态 |
+| --- | --- |
+| x86_64 / amd64 | ✅ |
+| aarch64 / arm64 | ✅ |
+| armv7 / armv6 | ❌ | sing-box 官方有，但本项目未验证，不建议 |
+| mips / mipsle | ❌ | 同上 |
+
+## 端口
+
+| 用途 | 默认 | 说明 |
+| --- | --- | --- |
+| 面板 | 3323 | 面板自带的控制台，可改 |
+| Clash API | 9090 | 只监听 `127.0.0.1`，不对外 |
+| 本机代理 | 7890 | mixed 入口，只监听 `127.0.0.1` |
+
+> 面板是 HTTP 且以 root 运行，不要直接把面板端口映射到公网；远程访问请走 VPN 或 SSH 隧道。
+
+## 从源码构建
 
 ```sh
 git clone https://github.com/qgao9957/opensingbox.git
 cd opensingbox
-git tag v0.1.0 && git push origin v0.1.0
+go build -trimpath -ldflags "-s -w" -o opensingbox ./cmd/opensingbox
 ```
 
-指定端口（默认 2080）：
+Go 1.21+，纯标准库，没有第三方依赖。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh -s -- --port 3080
-```
+## 改成你自己的名字发行
 
-GitHub 直连不畅时加镜像前缀：
+这个仓库的设计目标就是可 fork 后重命名发行。步骤：
 
-```sh
-curl -fsSL https://ghfast.top/https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
-```
+1. 全局替换 `opensingbox` → 你的名字（涉及目录名、服务名、命令名、TUN 接口名、日志前缀）。
+2. 改 `go.mod` 的 module 路径和 `.github/workflows/release.yml` 里的仓库名。
+3. 构建、发版，安装脚本会自动从你的仓库拉二进制。
 
-或者先下载脚本再跑，参数更清楚：
+sing-box（GPL-3.0）和 zashboard（MIT）都是原样分发的第三方发行版，不是本项目的衍生作品，
+你换名字不需要动它们；只需要保留 `NOTICE.md` 里的归因。
 
-```sh
-curl -fsSLO https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh
-sh install.sh --port 2080 --mirror https://ghfast.top
-```
+## 常见问题
 
-装完打开 `http://<路由器地址>:2080`，**第一次打开设置面板密码**（至少 6 位），然后进「订阅导入」填机场订阅链接。
+**装完面板打不开？**
 
-### 离线 / 内网安装
+`opensingbox status` 看内核状态，面板服务叫 `opensingbox-panel`；端口不对就用 `opensingbox port` 确认。
 
-```sh
-# 面板二进制和 sing-box 二进制已经在本地时
-sh install.sh --panel-file ./opensingbox-linux-arm64 \
-              --singbox-file ./sing-box --skip-deps
-```
+**内核起不来？**
 
-## 使用
+先看 `logs/core.log`。最常见的是 TUN 建不起来：容器里缺 `--privileged`，或者 OpenWrt 没装 `kmod-tun`。
 
-### 面板
+**订阅导入 0 个节点？**
 
-| 地址 | 用途 |
-| --- | --- |
-| `http://<地址>:2080/admin` | 自带控制台：状态、订阅、节点、端口、DNS、密码、日志 |
-| `http://<地址>:2080/ui/` | zashboard（走面板反代的 Clash API，同源、登录态共享） |
-| `http://<地址>:2080/version` 等 | Clash API 反代路径，供仪表盘使用 |
+面板会返回解析失败的原因。很多机场的订阅需要 `User-Agent` 伪装，脚本已经带了 clash UA，
+如果仍然为 0，把订阅链接里的节点手动粘到「粘贴内容」里试一下，能定位是链接问题还是解析问题。
 
-面板用会话 Cookie 鉴权，密码以 PBKDF2-HMAC-SHA256 加盐存本机，不明文保存。
-**面板是 HTTP 且以 root 运行，不要把端口暴露到公网**；远程访问走 VPN 或 SSH 隧道。
+**规则集下不下来？**
 
-### 命令行
+安装时下不下来会告警并继续，内核启动时改从远程拉；也可以手动把 `geosite-cn.srs` 丢到 `data/ruleset/`。
 
-```sh
-opensingbox status              # 内核在不在跑、版本、节点数、当前选择
-opensingbox sub <订阅链接>       # 导入订阅并重启内核
-opensingbox sub ./nodes.txt     # 从文件导入（每行一条分享链接）
-opensingbox core restart        # 重启内核
-opensingbox port 3080           # 改面板端口并重启面板
-opensingbox password 'NewPass'  # 忘记面板密码时重置
-opensingbox config show         # 看当前生成的 sing-box 配置
-opensingbox logs 200            # 内核日志末尾 200 行
-```
+**会不会自动更新？**
 
-### 升级 / 卸载
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/update.sh | sh
-curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/uninstall.sh | sh
-curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/uninstall.sh | sh -s -- --purge
-```
-
-升级会保留订阅、节点、面板密码；`--purge` 才删数据。
-
-## 目录与服务
-
-```
-/opt/opensingbox
-├── bin/sing-box            内核（官方发行版）
-├── bin/opensingbox         面板 + CLI（本仓库构建）
-├── panel/web/              zashboard 静态文件（官方发行版）
-├── data/settings.json      面板设置、订阅节点、密码散列（0600）
-├── data/sing-box.json      生成的内核配置（0600）
-└── logs/core.log           内核日志
-```
-
-| 项 | 名字 |
-| --- | --- |
-| 系统服务（内核） | `opensingbox.service` / `/etc/init.d/opensingbox` |
-| 系统服务（面板） | `opensingbox-panel.service` / `/etc/init.d/opensingbox-panel` |
-| 命令 | `/usr/local/bin/opensingbox` |
-| 面板端口 | `2080`（可改） |
-| Clash API | `127.0.0.1:9090`（只监听回环） |
-| TUN 接口 | `opensingbox0`，默认 `172.19.0.1/30` |
-| 本地代理入口 | `127.0.0.1:7890`（mixed，给本机用） |
-
-## 开发
-
-```sh
-git clone https://github.com/qgao9957/opensingbox.git
-cd opensingbox
-go build ./...                       # 需要 Go 1.21+
-go vet ./...
-go build -o /tmp/opensingbox ./cmd/opensingbox
-
-# 用临时目录跑一份，不动系统
-export OPENSINGBOX_ROOT=/tmp/osb
-mkdir -p $OPENSINGBOX_ROOT/{bin,data,logs,panel/web}
-/tmp/opensingbox config render
-/tmp/opensingbox panel --listen 127.0.0.1:2081
-```
-
-发布：打 `v*` 标签，GitHub Actions 会构建 `opensingbox-linux-amd64` / `opensingbox-linux-arm64` 并建 Release。安装脚本从 `releases/latest` 取这两个二进制。
-
-```
-cmd/opensingbox         CLI 入口与子命令
-internal/store          目录布局、设置持久化、密码散列、会话令牌
-internal/sub            分享链接 / base64 订阅 → sing-box 出站
-internal/core           设置 → sing-box 配置、配置校验、内核进程
-internal/panel          面板 HTTP 服务、鉴权、Clash API 反代、自带控制台页面
-internal/svc            OpenWrt procd / systemd 服务控制与内核探活
-scripts/                install.sh / update.sh / uninstall.sh
-```
+不会。跑 `scripts/update.sh` 手动升级，订阅、节点、密码都保留。
 
 ## 许可
 
-- 本仓库自有代码（面板、CLI、脚本、文档）：**MIT**，见 [LICENSE](LICENSE)。
-- `sing-box`：GPL-3.0，从官方 Releases 下载使用，本仓库不分发其二进制，也不修改其源码。
-- `zashboard`：MIT，从官方 Releases 下载 `dist.zip` 静态文件；前端里保留其原始版权与许可声明。
-- 其他依赖（Go 标准库、GeoSite / GeoIP 规则集等）按各自许可。
+- 本仓库代码：MIT，见 `LICENSE`。
+- 第三方组件归因：见 `NOTICE.md`。
+- sing-box 以 GPL-3.0 原样分发；zashboard 以 MIT 原样分发。
 
-第三方组件的许可与来源汇总见 [NOTICE.md](NOTICE.md)。
+本项目与 SagerNet、zashboard、Open-Box 等项目无隶属关系，也不包含任何第三方项目的代码。
