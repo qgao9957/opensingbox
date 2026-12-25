@@ -27,6 +27,8 @@
 - **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
 - **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别，这类节点只有 mihomo 内核能跑（sing-box 官方二进制缺 libcronet），面板会标出来。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
+- **三种代理模式**：规则代理 / 全局代理 / 直连，面板点一下就切，也可以 `opensingbox mode global`。
+- **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
 - **国内外分流**：GeoSite-CN / GeoIP-CN 直连，其余走代理；局域网与 DHCP 自动绕过。
 - **自带面板**：左侧导航 + 卡片式控制台，概览 / 订阅 / 节点 / 设置 / 日志五页，默认端口 `3323`。
 - **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive / socks / http。
@@ -72,10 +74,10 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 
 | 页面 | 内容 |
 | --- | --- |
-| 概览 | 当前内核与版本、节点数、面板端口、启停重启、**内核切换**、当前策略、TUN 与入口地址 |
-| 订阅 | 订阅链接拉取、粘贴分享链接解析、当前订阅信息 |
+| 概览 | 当前内核与版本、节点数、面板端口、启停重启、**内核切换**、**代理模式**、当前策略、TUN 与入口地址 |
+| 订阅 | 订阅链接拉取、粘贴分享链接解析、**订阅源合并**、**对外订阅地址** |
 | 节点 | 节点表格与当前选择，一键热切换；当前内核跑不了的节点会标「需 mihomo」 |
-| 设置 | 内核选择、面板端口、DNS 上游、TUN 网段、修改密码 |
+| 设置 | 内核选择、**代理模式**、面板端口、DNS 上游、TUN 网段、修改密码 |
 | 日志 | 内核日志末尾若干行 |
 
 需要看实时流量、连接、规则命中明细，就点右上角进 `/ui/`（zashboard）。
@@ -94,7 +96,7 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 │   ├── sing-box.json     # sing-box 内核的自动生成配置（JSON）
 │   ├── mihomo.yaml       # mihomo 内核的自动生成配置（YAML）
 │   ├── mihomo/           # mihomo 的工作目录（GeoSite / MMDB 缓存）
-│   ├── settings.json     # 面板设置：内核、端口、密码散列、订阅、节点、DNS、TUN
+│   ├── settings.json     # 面板设置：内核、模式、端口、密码散列、订阅源、节点、DNS、TUN
 │   └── ruleset/          # geosite-cn.srs / geoip-cn.srs（sing-box 用，安装时下载到本地）
 ├── logs/
 │   ├── core.log
@@ -113,10 +115,15 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 命令行：
 
 ```sh
-opensingbox status          # 内核状态、版本、面板端口
+opensingbox status          # 内核状态、模式、版本、面板端口
 opensingbox port            # 当前面板端口
 opensingbox password        # 重设面板密码
 opensingbox sub <url>       # 命令行导入订阅
+opensingbox sub add <名称> <链接>   # 添加订阅源
+opensingbox sub list        # 列出订阅源
+opensingbox sub merge       # 多源拉取合并
+opensingbox sub url         # 打印对外订阅地址
+opensingbox mode global     # 切代理模式（rule / global / direct）
 opensingbox core status     # 当前内核、节点数、其中只有 mihomo 能用的节点数
 opensingbox core use mihomo # 切到 mihomo（配置自动重生成并重启内核）
 opensingbox core restart    # 重启内核
@@ -144,7 +151,8 @@ opensingbox logs            # 看内核日志末尾
 - DNS：直连 DNS（默认 `223.5.5.5`）与代理 DNS（默认 DoH `https://1.1.1.1/dns-query`）分开，
   国内域名用直连 DNS 解析，避免 CDN 被解析到海外节点。
 - Clash API：只监听 `127.0.0.1:9090`，不对外；面板反代它给前端用。两个内核都提供这套接口，所以节点热切换、zashboard 在切换内核后照旧能用。
-- 换内核时生成的配置内容是对齐的：同样的节点、同样的「国内直连 + 其余走 proxy」分流，只是写法一个 JSON 一个 YAML。
+- 换内核时生成的配置内容是对齐的：同样的节点、同样的分流，只是写法一个 JSON 一个 YAML。
+- 代理模式也是写进配置里的，不依赖内核自己的 global 开关，所以两个内核行为一致。
 
 ## 双内核：sing-box 与 mihomo
 
@@ -166,6 +174,63 @@ opensingbox core use mihomo     # 命令行
 
 切换前会先校验目标二进制在不在、新配置能不能过 `-t` 校验，校验不过就不切，避免把好好的网络弄断。
 导入订阅时如果发现 naive 节点而当前是 sing-box，命令行和面板都会提示有几个节点被跳过。
+
+## 代理模式：规则 / 全局 / 直连
+
+面板「概览 → 代理模式」三个按钮，或命令行：
+
+```sh
+opensingbox mode rule      # 规则代理：国内直连，其余走代理（默认）
+opensingbox mode global    # 全局代理：除局域网、本机私网外全部走代理
+opensingbox mode direct    # 直连：不代理，只保留 TUN 接管与 DNS
+opensingbox mode           # 查看当前模式
+```
+
+三种模式都由配置文件表达，不依赖内核自带的 global 开关，所以 sing-box 和 mihomo 行为一致：
+
+| 模式 | sing-box | mihomo |
+| --- | --- | --- |
+| rule | `route.final=proxy` + `rule_set: geosite-cn / geoip-cn` 直连规则 | `GEOSITE,cn,DIRECT` + `GEOIP,CN,DIRECT` + `MATCH,proxy` |
+| global | `route.final=proxy`，不加载国内规则集 | 私网直连后 `MATCH,proxy` |
+| direct | `route.final=direct`，DNS 也全走直连 | `MATCH,DIRECT` |
+
+切模式会重新渲染配置、跑一次内核自带的校验（`sing-box check` / `mihomo -t`），通过才重启内核；
+校验不过只报错不重启，避免把网络弄断。想只改配置不重启，加 `--no-restart`。
+
+## 订阅合并与对外订阅
+
+一个面板管多条订阅，合并成一份，再作为一个订阅地址发出去，其它设备（手机、平板、电视盒子、另一台路由）
+直接订阅这个地址即可，不需要登录面板。
+
+面板「订阅 → 订阅源合并」里加源、停用、删除、点「全部拉取并合并」；命令行等价：
+
+```sh
+opensingbox sub add 机场A https://example.com/api/v1/client/subscribe?token=xxx
+opensingbox sub add 机场B https://another.example.com/sub/yyy
+opensingbox sub list          # 看每条源的节点数、更新时间、启用状态
+opensingbox sub merge         # 全部拉取、合并、去重、重新渲染并重启内核
+opensingbox sub url           # 打印对外订阅地址
+```
+
+合并规则：
+
+- 每个节点名前面加「源名-」，一眼能看出是哪条订阅来的；
+- 同协议、同服务器、同端口、同凭据的节点只留一条（重复的机场、同一条订阅加两遍都不会翻倍）；
+- 重名但不同节点自动加 `-2`、`-3`；
+- 合并后策略回 `auto`（url-test 自动选最快），想固定节点在「节点」页选。
+
+对外订阅地址形如 `http://<面板IP>:3323/sub/<口令>`，三种格式：
+
+| 地址 | 内容 | 给谁用 |
+| --- | --- | --- |
+| `/sub/<口令>` | 链接列表整体 base64 | v2rayN、Shadowrocket、NekoBox 等通用客户端 |
+| `/sub/<口令>?target=clash` | Clash / mihomo 配置片段（`proxies` + `proxy-groups`） | Clash Verge、mihomo party、OpenClash、ShellCrash |
+| `/sub/<口令>?target=links` | 明文分享链接，一行一条 | 手工导入、检查合并结果 |
+
+- 口令是 16 字节随机串，面板「重置订阅口令」可让旧地址立即失效；口令不对一律 404。
+- 响应带 `Profile-Update-Interval: 24`、`Cache-Control: no-store`，客户端按 24 小时刷新。
+- 地址里的 IP 取自本机网卡；如果显示成 `169.254.*` 之类，换成本机实际局域网 IP 即可。
+- 订阅地址只暴露节点，不含面板密码，但仍然建议只在内网 / VPN 里用，别映射到公网。
 
 ## 系统与架构
 
@@ -189,7 +254,7 @@ opensingbox core use mihomo     # 命令行
 
 | 用途 | 默认 | 说明 |
 | --- | --- | --- |
-| 面板 | 3323 | 面板自带的控制台，可改 |
+| 面板 | 3323 | 面板自带的控制台，可改；对外订阅地址也用这个端口 |
 | Clash API | 9090 | 只监听 `127.0.0.1`，不对外 |
 | 本机代理 | 7890 | mixed 入口，只监听 `127.0.0.1` |
 
