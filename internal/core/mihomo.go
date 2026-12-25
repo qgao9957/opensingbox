@@ -1,0 +1,511 @@
+package core
+
+// mihomo 配置生成：同样的设置、同样的节点，编成 mihomo 的 YAML。
+// 存在的意义是 mihomo 有完整出站实现——尤其是 naive，
+// sing-box 官方发行版缺 libcronet，走不通。
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/qgao9957/opensingbox/internal/store"
+)
+
+// BuildMihomo 把设置编成 mihomo 配置结构；skipped 是因为内核能力/字段不全被跳过的节点名。
+func BuildMihomo(s *store.Settings) (omap, []string, error) {
+	proxies := make([]any, 0, len(s.Nodes))
+	names := make([]string, 0, len(s.Nodes))
+	var skipped []string
+	for _, n := range s.Nodes {
+		if n.Tag == "" || n.Outbound == nil {
+			continue
+		}
+		p, ok := toMihomoProxy(n)
+		if !ok {
+			skipped = append(skipped, n.Tag)
+			continue
+		}
+		proxies = append(proxies, p)
+		names = append(names, n.Tag)
+	}
+
+	tunAddrStack := strings.TrimSpace(strings.ToLower(s.TUN.Stack))
+	switch tunAddrStack {
+	case "system", "mixed", "gvisor":
+	default:
+		tunAddrStack = "gvisor"
+	}
+	mtu := s.TUN.MTU
+	if mtu <= 0 {
+		mtu = 9000
+	}
+	dnsDirect := orElse(strings.TrimSpace(s.DNS.Direct), "223.5.5.5")
+	dnsProxy := orElse(strings.TrimSpace(s.DNS.Proxy), "https://1.1.1.1/dns-query")
+
+	tun := omap{
+		kv("enable", true),
+		kv("stack", tunAddrStack),
+		kv("device", "opensingbox0"),
+		kv("mtu", mtu),
+		kv("auto-route", true),
+		kv("strict-route", false),
+		kv("auto-detect-interface", true),
+		kv("dns-hijack", []any{"any:53"}),
+	}
+
+	dnsPolicy := omap{
+		kv("geosite:cn", []any{dnsDirect}),
+	}
+	for _, suf := range []string{"+.lan", "+.local", "+.home.arpa", "+.arpa", "+.internal"} {
+		dnsPolicy = append(dnsPolicy, kv(suf, []any{dnsDirect}))
+	}
+	dnsBlock := omap{
+		kv("enable", true),
+		kv("ipv6", false),
+		kv("respect-rules", true),
+		kv("enhanced-mode", "fake-ip"),
+		kv("fake-ip-range", "198.18.0.1/16"),
+		kv("default-nameserver", []any{plainIP(dnsDirect)}),
+		kv("nameserver", []any{dnsProxy}),
+		kv("proxy-server-nameserver", []any{dnsDirect}),
+		kv("nameserver-policy", dnsPolicy),
+	}
+
+	root := omap{
+		kv("mixed-port", 7890),
+		kv("allow-lan", false),
+		kv("mode", "rule"),
+		kv("log-level", "info"),
+		kv("ipv6", false),
+		kv("external-controller", ClashAPI),
+		kv("unified-delay", true),
+		kv("tcp-concurrent", true),
+		kv("find-process-mode", "off"),
+		kv("geo-auto-update", true),
+		kv("geo-update-interval", 24),
+		kv("profile", omap{kv("store-selected", true), kv("store-fake-ip", true)}),
+		kv("tun", tun),
+		kv("dns", dnsBlock),
+	}
+
+	if len(names) > 0 {
+		// 手动选择组：第一个成员就是默认出口
+		members := make([]any, 0, len(names)+1)
+		picked := ""
+		if s.Selected != "" && s.Selected != "auto" && containsStr(names, s.Selected) {
+			picked = s.Selected
+			members = append(members, s.Selected)
+		}
+		members = append(members, "auto")
+		for _, n := range names {
+			if n != picked {
+				members = append(members, n)
+			}
+		}
+		auto := make([]any, 0, len(names))
+		for _, n := range names {
+			auto = append(auto, n)
+		}
+		root = append(root,
+			kv("proxies", proxies),
+			kv("proxy-groups", []any{
+				omap{
+					kv("name", "proxy"),
+					kv("type", "select"),
+					kv("proxies", members),
+				},
+				omap{
+					kv("name", "auto"),
+					kv("type", "url-test"),
+					kv("proxies", auto),
+					kv("url", "https://www.gstatic.com/generate_204"),
+					kv("interval", 600),
+					kv("tolerance", 50),
+					kv("lazy", true),
+				},
+			}),
+		)
+	} else {
+		root = append(root, kv("proxies", []any{}))
+	}
+
+	rules := []any{
+		"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+		"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+		"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+		"IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
+		"IP-CIDR6,fe80::/10,DIRECT,no-resolve",
+	}
+	for _, suf := range []string{"lan", "local", "localdomain", "home.arpa", "arpa", "internal"} {
+		rules = append(rules, "DOMAIN-SUFFIX,"+suf+",DIRECT")
+	}
+	rules = append(rules, "GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT")
+	if len(names) > 0 {
+		rules = append(rules, "MATCH,proxy")
+	} else {
+		rules = append(rules, "MATCH,DIRECT")
+	}
+	root = append(root, kv("rules", rules))
+	return root, skipped, nil
+}
+
+// RenderMihomo 生成 mihomo 的 YAML 文本。
+func RenderMihomo(s *store.Settings) ([]byte, []string, error) {
+	root, skipped, err := BuildMihomo(s)
+	if err != nil {
+		return nil, nil, err
+	}
+	return encodeYAML(root), skipped, nil
+}
+
+// CheckMihomo 用 mihomo 自己的 -t 校验配置。
+func CheckMihomo(path string) error {
+	bin := store.MihomoPath()
+	if _, err := os.Stat(bin); err != nil {
+		return fmt.Errorf("找不到 mihomo 内核 %s，请先运行安装脚本或下载内核", bin)
+	}
+	if err := os.MkdirAll(store.MihomoDataDir(), 0o755); err != nil {
+		return err
+	}
+	out, err := exec.Command(bin, "-t", "-d", store.MihomoDataDir(), "-f", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("配置校验失败：%s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// ---------- 节点转换：sing-box 出站 → mihomo proxy ----------
+
+func toMihomoProxy(n store.Node) (omap, bool) {
+	o := n.Outbound
+	server := sVal(o, "server")
+	port := iVal(o, "server_port")
+	if server == "" || port <= 0 {
+		return nil, false
+	}
+	tls := mVal(o, "tls")
+	base := func(typ string) omap {
+		return omap{
+			kv("name", n.Tag),
+			kv("type", typ),
+			kv("server", server),
+			kv("port", port),
+		}
+	}
+
+	switch strings.ToLower(sVal(o, "type")) {
+	case "shadowsocks":
+		p := base("ss")
+		p = append(p,
+			kv("cipher", sVal(o, "method")),
+			kv("password", sVal(o, "password")),
+			kv("udp", true),
+		)
+		if opts := shadowsocksPlugin(o); opts != nil {
+			p = append(p, opts...)
+		}
+		return p, true
+
+	case "vmess":
+		p := base("vmess")
+		p = append(p,
+			kv("uuid", sVal(o, "uuid")),
+			kv("alterId", iVal(o, "alter_id")),
+			kv("cipher", orElse(sVal(o, "security"), "auto")),
+			kv("udp", true),
+		)
+		p = append(p, tlsOpts(tls)...)
+		p = append(p, transportOpts(mVal(o, "transport"))...)
+		return p, true
+
+	case "vless":
+		p := base("vless")
+		p = append(p, kv("uuid", sVal(o, "uuid")), kv("udp", true))
+		if flow := sVal(o, "flow"); flow != "" {
+			p = append(p, kv("flow", flow))
+		}
+		p = append(p, tlsOpts(tls)...)
+		if r := mVal(tls, "reality"); r != nil {
+			p = append(p, kv("reality-opts", omap{
+				kv("public-key", sVal(r, "public_key")),
+				kv("short-id", sVal(r, "short_id")),
+			}))
+		}
+		p = append(p, transportOpts(mVal(o, "transport"))...)
+		return p, true
+
+	case "trojan":
+		p := base("trojan")
+		p = append(p, kv("password", sVal(o, "password")), kv("udp", true))
+		p = append(p, tlsOpts(tls)...)
+		p = append(p, transportOpts(mVal(o, "transport"))...)
+		return p, true
+
+	case "hysteria2":
+		p := base("hysteria2")
+		p = append(p, kv("password", sVal(o, "password")))
+		p = append(p, tlsOpts(tls)...)
+		if ob := mVal(o, "obfs"); ob != nil {
+			p = append(p, kv("obfs", sVal(ob, "type")), kv("obfs-password", sVal(ob, "password")))
+		}
+		return p, true
+
+	case "tuic":
+		p := base("tuic")
+		p = append(p,
+			kv("uuid", sVal(o, "uuid")),
+			kv("password", sVal(o, "password")),
+			kv("congestion-controller", orElse(sVal(o, "congestion_control"), "bbr")),
+			kv("udp-relay-mode", orElse(sVal(o, "udp_relay_mode"), "native")),
+			kv("udp", true),
+		)
+		p = append(p, tlsOpts(tls)...)
+		return p, true
+
+	case "naive":
+		p := base("naive")
+		p = append(p,
+			kv("username", sVal(o, "username")),
+			kv("password", sVal(o, "password")),
+			kv("tls", true),
+			kv("sni", orElse(sVal(tls, "server_name"), server)),
+			kv("skip-cert-verify", bVal(tls, "insecure")),
+		)
+		return p, true
+
+	case "socks":
+		p := base("socks5")
+		if u := sVal(o, "username"); u != "" {
+			p = append(p, kv("username", u), kv("password", sVal(o, "password")))
+		}
+		return p, true
+
+	case "http":
+		p := base("http")
+		if u := sVal(o, "username"); u != "" {
+			p = append(p, kv("username", u), kv("password", sVal(o, "password")))
+		}
+		if bVal(tls, "enabled") {
+			p = append(p, tlsOpts(tls)...)
+		}
+		return p, true
+	}
+	return nil, false
+}
+
+// shadowsocksPlugin 把 sing-box 的 plugin_opts 串转成 mihomo 的 plugin / plugin-opts。
+func shadowsocksPlugin(o map[string]any) omap {
+	plugin := strings.ToLower(sVal(o, "plugin"))
+	opts := parseOpts(sVal(o, "plugin_opts"))
+	switch plugin {
+	case "obfs-local", "simple-obfs", "obfs":
+		po := omap{kv("mode", orElse(opts["obfs"], "http"))}
+		if h := opts["obfs-host"]; h != "" {
+			po = append(po, kv("host", h))
+		}
+		return omap{kv("plugin", "obfs"), kv("plugin-opts", po)}
+	case "v2ray-plugin":
+		po := omap{kv("mode", "websocket")}
+		if h := opts["host"]; h != "" {
+			po = append(po, kv("host", h))
+		}
+		if p := opts["path"]; p != "" {
+			po = append(po, kv("path", p))
+		}
+		if _, ok := opts["tls"]; ok {
+			po = append(po, kv("tls", true))
+		}
+		return omap{kv("plugin", "v2ray-plugin"), kv("plugin-opts", po)}
+	}
+	return nil
+}
+
+func parseOpts(s string) map[string]string {
+	out := map[string]string{}
+	for _, f := range strings.Split(s, ";") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		parts := strings.SplitN(f, "=", 2)
+		if len(parts) == 1 {
+			out[strings.ToLower(parts[0])] = ""
+			continue
+		}
+		out[strings.ToLower(parts[0])] = parts[1]
+	}
+	return out
+}
+
+// tlsOpts 取出 sing-box tls 块里的公共字段。
+func tlsOpts(tls map[string]any) omap {
+	if tls == nil || !bVal(tls, "enabled") {
+		return nil
+	}
+	out := omap{kv("tls", true)}
+	if sni := sVal(tls, "server_name"); sni != "" {
+		out = append(out, kv("servername", sni), kv("sni", sni))
+	}
+	if bVal(tls, "insecure") {
+		out = append(out, kv("skip-cert-verify", true))
+	}
+	if alpn := strList(tls["alpn"]); len(alpn) > 0 {
+		items := make([]any, 0, len(alpn))
+		for _, a := range alpn {
+			items = append(items, a)
+		}
+		out = append(out, kv("alpn", items))
+	}
+	if u := mVal(tls, "utls"); u != nil && bVal(u, "enabled") {
+		if fp := sVal(u, "fingerprint"); fp != "" {
+			out = append(out, kv("client-fingerprint", fp))
+		}
+	}
+	return out
+}
+
+// transportOpts 把 sing-box 的 transport 转成 mihomo 的 network + *-opts。
+func transportOpts(t map[string]any) omap {
+	if t == nil {
+		return nil
+	}
+	switch strings.ToLower(sVal(t, "type")) {
+	case "ws":
+		wo := omap{kv("path", orElse(sVal(t, "path"), "/"))}
+		if h := mVal(t, "headers"); h != nil {
+			if host := sVal(h, "Host"); host != "" {
+				wo = append(wo, kv("headers", omap{kv("Host", host)}))
+			}
+		}
+		return omap{kv("network", "ws"), kv("ws-opts", wo)}
+	case "grpc":
+		return omap{kv("network", "grpc"), kv("grpc-opts", omap{kv("grpc-service-name", sVal(t, "service_name"))})}
+	case "http":
+		ho := omap{kv("path", []any{orElse(sVal(t, "path"), "/")})}
+		if hosts := strList(t["host"]); len(hosts) > 0 {
+			items := make([]any, 0, len(hosts))
+			for _, h := range hosts {
+				items = append(items, h)
+			}
+			ho = append(ho, kv("host", items))
+		}
+		return omap{kv("network", "h2"), kv("h2-opts", ho)}
+	case "httpupgrade":
+		return omap{kv("network", "ws"), kv("ws-opts", omap{kv("path", orElse(sVal(t, "path"), "/")), kv("v2ray-http-upgrade", true)})}
+	}
+	return nil
+}
+
+// ---------- 小工具 ----------
+
+func orElse(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
+}
+
+func containsStr(list []string, v string) bool {
+	for _, it := range list {
+		if it == v {
+			return true
+		}
+	}
+	return false
+}
+
+// plainIP 给 default-nameserver 用：只接受 IP，其他形式回落到 223.5.5.5。
+func plainIP(addr string) string {
+	if isIPv4(addr) {
+		return addr
+	}
+	return "223.5.5.5"
+}
+
+func isIPv4(s string) bool {
+	parts := strings.Split(s, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" || len(p) > 3 {
+			return false
+		}
+		n := 0
+		for _, c := range p {
+			if c < '0' || c > '9' {
+				return false
+			}
+			n = n*10 + int(c-'0')
+		}
+		if n > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+func mVal(m map[string]any, k string) map[string]any {
+	if m == nil {
+		return nil
+	}
+	if v, ok := m[k].(map[string]any); ok {
+		return v
+	}
+	return nil
+}
+
+func sVal(m map[string]any, k string) string {
+	if m == nil {
+		return ""
+	}
+	if v, ok := m[k].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func iVal(m map[string]any, k string) int {
+	if m == nil {
+		return 0
+	}
+	switch v := m[k].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return 0
+}
+
+func bVal(m map[string]any, k string) bool {
+	if m == nil {
+		return false
+	}
+	if v, ok := m[k].(bool); ok {
+		return v
+	}
+	return false
+}
+
+func strList(v any) []string {
+	list, ok := v.([]any)
+	if !ok {
+		if ss, ok2 := v.([]string); ok2 {
+			return ss
+		}
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, it := range list {
+		if s, ok := it.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
