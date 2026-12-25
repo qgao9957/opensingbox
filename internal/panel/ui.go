@@ -381,7 +381,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         </div>
       </div>
       <div class="card">
-        <h2>黑白名单 <span class="tag" id="lists-count">0 条</span></h2>
+        <h2>黑白名单（域名 / IP / 进程） <span class="tag" id="lists-count">0 条</span></h2>
         <p class="hint" style="margin:0 0 4px">按域名或 IP 强制走代理 / 强制直连，优先级高于代理模式（直连模式下全部直连，名单不生效）。
           局域网段（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10）已经内置直连，不用再写。</p>
         <div class="grid">
@@ -393,11 +393,33 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
             <textarea class="i" id="list-proxy-cidr" rows="4" placeholder="8.8.8.8&#10;1.1.1.0/24"></textarea></div>
           <div><label class="f">强制直连的 IP / 网段</label>
             <textarea class="i" id="list-direct-cidr" rows="4" placeholder="192.168.31.0/24&#10;203.0.113.9"></textarea></div>
+          <div><label class="f">强制走代理的进程</label>
+            <textarea class="i" id="list-proxy-proc" rows="4" placeholder="telegram&#10;/usr/bin/curl"></textarea></div>
+          <div><label class="f">强制直连的进程</label>
+            <textarea class="i" id="list-direct-proc" rows="4" placeholder="qbit-torrent&#10;steam"></textarea></div>
         </div>
-        <p class="hint" style="margin:8px 0 0">每行一条。域名写成 <code>example.com</code> 会连子域名一起匹配（等于 *.example.com），IP 可以写单个地址或 CIDR。</p>
+        <p class="hint" style="margin:8px 0 0">每行一条。域名写成 <code>example.com</code> 会连子域名一起匹配（等于 *.example.com），IP 可以写单个地址或 CIDR。
+          进程写名字（<code>telegram</code>）或完整路径（<code>/usr/bin/curl</code>），进程规则最优先；只有经过 TUN 的连接才认得出进程，UDP 可能识别不到。</p>
         <div class="row" style="margin-top:10px">
           <button class="btn primary" id="lists-save">保存名单并生效</button>
           <span class="hint">保存后重新生成配置并重启内核</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>IP 段限速 <span class="tag" id="limit-count">0 条</span></h2>
+        <p class="hint" style="margin:0 0 4px">按局域网里设备的 IP 限速，走系统 tc（htb），和用哪个内核无关；换内核不影响，改完立刻下发。
+          下行 = 路由器发给这台设备，上行 = 这台设备发给路由器（上行借助 ifb0）。</p>
+        <div class="grid">
+          <div><label class="f">限速网卡（留空＝默认路由网卡，当前 <span id="limit-dev">-</span>）</label>
+            <input class="i" id="limit-device" placeholder="br-lan / eth1"></div>
+          <div><label class="f">每行：IP或网段 下行kbps 上行kbps（0 表示不限）</label>
+            <textarea class="i" id="limit-rules" rows="5" placeholder="192.168.1.50 2000 500&#10;192.168.1.0/24 20000 0"></textarea></div>
+        </div>
+        <p class="hint" style="margin:8px 0 0">只用走 LAN 的流量限速，TUN 内部流量不参与；需要 root 与 <code>ifb</code> 模块（OpenWrt 一般自带）。</p>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="limit-save">保存并下发限速</button>
+          <button class="btn" id="limit-clear">全部撤掉</button>
+          <span class="hint">撤掉只清理 tc 规则，配置里的条目保留</span>
         </div>
       </div>
       <div class="card">
@@ -519,9 +541,18 @@ async function loadSettings(){
   $('#list-direct-dom').value=(L.direct_domains||[]).join('\n');
   $('#list-proxy-cidr').value=(L.proxy_cidrs||[]).join('\n');
   $('#list-direct-cidr').value=(L.direct_cidrs||[]).join('\n');
+  $('#list-proxy-proc').value=(L.proxy_procs||[]).join('\n');
+  $('#list-direct-proc').value=(L.direct_procs||[]).join('\n');
   const n=(L.proxy_domains||[]).length+(L.direct_domains||[]).length
-    +(L.proxy_cidrs||[]).length+(L.direct_cidrs||[]).length;
+    +(L.proxy_cidrs||[]).length+(L.direct_cidrs||[]).length
+    +(L.proxy_procs||[]).length+(L.direct_procs||[]).length;
   $('#lists-count').textContent=n+' 条';
+  const lim=s.limits||{};
+  $('#limit-device').value=lim.device||'';
+  $('#limit-dev').textContent=s.rate_dev||'-';
+  const rs=lim.rules||[];
+  $('#limit-rules').value=rs.map(r=>r.cidr+' '+(r.down||0)+' '+(r.up||0)).join('\n');
+  $('#limit-count').textContent=rs.length+' 条';
 }
 
 /* ---------- 订阅源与对外订阅 ---------- */
@@ -673,12 +704,33 @@ $('#lists-save').onclick=async()=>{
       proxy_domains:linesOf('#list-proxy-dom'),
       direct_domains:linesOf('#list-direct-dom'),
       proxy_cidrs:linesOf('#list-proxy-cidr'),
-      direct_cidrs:linesOf('#list-direct-cidr')
+      direct_cidrs:linesOf('#list-direct-cidr'),
+      proxy_procs:linesOf('#list-proxy-proc'),
+      direct_procs:linesOf('#list-direct-proc')
     }
   })});
   toast('名单已保存并生效');
   if(r.warn)toast(r.warn,true);
   loadSettings().catch(()=>{});loadStatus().catch(()=>{});
+};
+$('#limit-save').onclick=async()=>{
+  const rules=[];
+  for(const ln of linesOf('#limit-rules')){
+    const f=ln.split(/[\s,]+/).filter(Boolean);
+    if(f.length<2)return toast('这一行看不懂：'+ln,true);
+    rules.push({cidr:f[0],down:parseInt(f[1],10)||0,up:parseInt(f[2],10)||0});
+  }
+  const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({
+    limits:{device:$('#limit-device').value.trim(),rules}
+  })});
+  if(r.limits_error){toast('配置已存，但下发失败：'+r.limits_error,true);}
+  else{toast('限速已下发');}
+  loadSettings().catch(()=>{});
+};
+$('#limit-clear').onclick=async()=>{
+  const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({limits:{device:$('#limit-device').value.trim(),rules:[]}})});
+  if(r.limits_error)toast(r.limits_error,true);else toast('已撤掉限速');
+  loadSettings().catch(()=>{});
 };
 $('#set-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({

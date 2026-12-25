@@ -51,6 +51,8 @@ func main() {
 		err = cmdMode(rest)
 	case "lists", "list":
 		err = cmdLists(rest)
+	case "limit", "limits", "rate":
+		err = cmdLimit(rest)
 	case "logs":
 		err = cmdLogs(rest)
 	case "update":
@@ -80,7 +82,8 @@ func usage() {
   password <新密码>     重设面板密码（忘记密码时用）
   config [render|show]  重新生成配置 / 查看当前配置
   mode [rule|global|direct]   查看或切换代理模式（规则 / 全局 / 直连）
-  lists [set <表> 值...]      查看黑白名单；set 可改（proxy-dom / direct-dom / proxy-cidr / direct-cidr）
+  lists [set <表> 值...]      查看黑白名单；set 可改（proxy-dom / direct-dom / proxy-cidr / direct-cidr / proxy-proc / direct-proc）
+  limit [show|dry-run|apply|clear|set <CIDR> <下行> <上行>|rm <CIDR>|dev <网卡>]   按 IP 段限速（tc）
   sub <链接|文件|-->    导入单条订阅（- 表示从标准输入读取）
   sub add [名称] <链接> 添加一条订阅源（用于多源合并）
   sub list              列出订阅源
@@ -404,6 +407,10 @@ func runCore() error {
 	if err := os.MkdirAll(store.LogDir(), 0o755); err != nil {
 		return err
 	}
+	// 限速是系统层的事，开机随内核一起下发；失败只记日志，不影响代理启动。
+	if err := core.ApplyLimits(s.Limits); err != nil {
+		fmt.Fprintf(os.Stderr, "限速下发失败（不影响代理）：%v\n", err)
+	}
 
 	var bin string
 	var argv []string
@@ -540,7 +547,10 @@ func cmdLists(args []string) error {
 		printList("直连域名", lists.DirectDomains)
 		printList("代理 IP", lists.ProxyCIDRs)
 		printList("直连 IP", lists.DirectCIDRs)
+		printList("代理进程", lists.ProxyProcs)
+		printList("直连进程", lists.DirectProcs)
 		fmt.Println("局域网段（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10）内置直连，不用写进来")
+		fmt.Println("进程写名字（telegram）或完整路径（/usr/bin/curl），只有走 TUN 的流量能识别进程")
 		return nil
 	}
 
@@ -554,7 +564,7 @@ func cmdLists(args []string) error {
 		vals = append(vals, a)
 	}
 	if len(vals) == 0 {
-		return fmt.Errorf("用法：opensingbox lists set <proxy-dom|direct-dom|proxy-cidr|direct-cidr> 值...（不给值等于清空）")
+		return fmt.Errorf("用法：opensingbox lists set <proxy-dom|direct-dom|proxy-cidr|direct-cidr|proxy-proc|direct-proc> 值...（不给值等于清空）")
 	}
 	table, items := vals[0], vals[1:]
 	// 支持逗号分隔一次写多条
@@ -575,8 +585,12 @@ func cmdLists(args []string) error {
 		s.Lists.ProxyCIDRs = flat
 	case "direct-cidr", "direct-ip", "directip":
 		s.Lists.DirectCIDRs = flat
+	case "proxy-proc", "proxy-process", "proxyproc":
+		s.Lists.ProxyProcs = flat
+	case "direct-proc", "direct-process", "directproc":
+		s.Lists.DirectProcs = flat
 	default:
-		return fmt.Errorf("未知的表名：%s（可用 proxy-dom / direct-dom / proxy-cidr / direct-cidr）", table)
+		return fmt.Errorf("未知的表名：%s（可用 proxy-dom / direct-dom / proxy-cidr / direct-cidr / proxy-proc / direct-proc）", table)
 	}
 	s.Lists = s.Lists.Clean()
 	if err := s.Save(); err != nil {
@@ -769,3 +783,113 @@ func hostOf(raw string) string {
 
 // lanIP 取本机对外出口地址，用来拼给其它设备用的订阅链接。
 func lanIP() string { return store.LanIP() }
+
+// cmdLimit 管理按 IP 段的限速（系统层 tc，与内核无关）。
+func cmdLimit(args []string) error {
+	s := mustLoad()
+	sub := "show"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "show":
+		l := s.Limits.Normalize()
+		dev := core.RateDevice(l)
+		fmt.Printf("限速网卡：%s\n", orDash(dev))
+		if len(l.Rules) == 0 {
+			fmt.Println("限速条目：（空）")
+			return nil
+		}
+		for _, r := range l.Rules {
+			fmt.Printf("  %-20s 下行 %s / 上行 %s\n", r.CIDR, kbit(r.Down), kbit(r.Up))
+		}
+		return nil
+	case "dry-run":
+		l := s.Limits.Normalize()
+		if len(l.Rules) == 0 {
+			fmt.Println("没有限速条目")
+			return nil
+		}
+		dev := core.RateDevice(l)
+		for _, line := range core.BuildRatePlan(l, dev).Lines() {
+			fmt.Println(line)
+		}
+		return nil
+	case "apply":
+		if err := core.ApplyLimits(s.Limits); err != nil {
+			return err
+		}
+		fmt.Println("限速已下发")
+		return nil
+	case "clear":
+		if err := core.ClearLimits(); err != nil {
+			return fmt.Errorf("清理时出错（部分规则可能已撤掉）：%w", err)
+		}
+		fmt.Println("限速已撤掉")
+		return nil
+	case "set":
+		// limit set <CIDR> <下行kbps> <上行kbps>... / limit dev <网卡>
+		rest := args[1:]
+		if len(rest) > 0 && rest[0] == "dev" {
+			if len(rest) < 2 {
+				return fmt.Errorf("用法：opensingbox limit dev <网卡名>")
+			}
+			s.Limits.Device = rest[1]
+			if err := s.Save(); err != nil {
+				return err
+			}
+			fmt.Printf("限速网卡改为 %s（重新 apply 生效）\n", rest[1])
+			return nil
+		}
+		if len(rest) > 0 && rest[0] == "rm" {
+			keep := make([]store.RateLimit, 0, len(s.Limits.Rules))
+			for _, r := range s.Limits.Rules {
+				if r.CIDR != rest[1] {
+					keep = append(keep, r)
+				}
+			}
+			s.Limits.Rules = keep
+			if err := s.Save(); err != nil {
+				return err
+			}
+			return core.ApplyLimits(s.Limits)
+		}
+		// 每 3 个一组：CIDR 下行 上行
+		if len(rest) == 0 || len(rest)%3 != 0 {
+			return fmt.Errorf("用法：opensingbox limit set <CIDR> <下行kbps> <上行kbps> [更多三元组...]（0 表示该方向不限）")
+		}
+		for i := 0; i+2 < len(rest); i += 3 {
+			down, err1 := strconv.Atoi(rest[i+1])
+			up, err2 := strconv.Atoi(rest[i+2])
+			if err1 != nil || err2 != nil {
+				return fmt.Errorf("带宽要写整数 kbps：%s %s %s", rest[i], rest[i+1], rest[i+2])
+			}
+			s.Limits.Rules = append(s.Limits.Rules, store.RateLimit{CIDR: rest[i], Down: down, Up: up})
+		}
+		s.Limits = s.Limits.Normalize()
+		if err := s.Save(); err != nil {
+			return err
+		}
+		if err := core.ApplyLimits(s.Limits); err != nil {
+			return err
+		}
+		fmt.Println("限速已保存并下发")
+		return nil
+	default:
+		return fmt.Errorf("用法：opensingbox limit [show|dry-run|apply|clear|set ...|dev <网卡>]")
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "（自动探测失败，请在设置里指定）"
+	}
+	return s
+}
+
+func kbit(v int) string {
+	if v <= 0 {
+		return "不限"
+	}
+	return fmt.Sprintf("%d kbps", v)
+}

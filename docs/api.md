@@ -17,11 +17,11 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（naive 类节点数）、`naive_singbox`（当前 sing-box 能否跑 naive，即 cronet 是否可用）、`naive_mihomo`（当前 mihomo 是否 ≥1.19.36，naive 出站从该版本加入）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
-| GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN，以及黑白名单 `lists` |
-| PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN / `lists`；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
+| GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN、黑白名单 `lists`、限速 `limits`，以及 `rate_dev`（限速实际使用的网卡，按默认路由探测） |
+| PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN / `lists` / `limits`；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务；改了 `limits` 会立刻下发 `tc`，响应带 `limits_applied`，失败时另带 `limits_error`（配置照常保存，不影响代理） |
 
-`lists` 是黑白名单，四个字符串数组（传进来会统一清洗：域名去 `*.`/前导点/转小写并按后缀匹配子域，
-IP 统一成 CIDR，重复项去掉，域名表里写 IP 会被忽略）：
+`lists` 是黑白名单，六个字符串数组（传进来会统一清洗：域名去 `*.`/前导点/转小写并按后缀匹配子域，
+IP 统一成 CIDR，重复项去掉，域名表里写 IP 会被忽略；进程表去空白与引号，含 `/` 的按完整路径匹配）：
 
 ```json
 {
@@ -29,13 +29,33 @@ IP 统一成 CIDR，重复项去掉，域名表里写 IP 会被忽略）：
     "proxy_domains": ["google.com", "openai.com"],
     "direct_domains": ["taobao.com", "company.internal"],
     "proxy_cidrs": ["8.8.8.8", "1.1.1.0/24"],
-    "direct_cidrs": ["203.0.113.0/24", "192.168.31.7"]
+    "direct_cidrs": ["203.0.113.0/24", "192.168.31.7"],
+    "proxy_procs": ["telegram", "/usr/bin/curl"],
+    "direct_procs": ["steam"]
   }
 }
 ```
 
-规则顺序（两个内核相同）：强制直连域名 → 强制代理域名 → 强制直连 IP → 强制代理 IP → 私网直连 →
-国内直连（规则模式）→ 模式默认落点；代理模式为 `direct` 时名单不生效。改完 `lists` 同样会重渲染、校验、重启内核。
+规则顺序（两个内核相同）：强制直连进程 → 强制代理进程 → 强制直连域名 → 强制代理域名 → 强制直连 IP →
+强制代理 IP → 私网直连 → 国内直连（规则模式）→ 模式默认落点；代理模式为 `direct` 时名单不生效。
+改完 `lists` 同样会重渲染、校验、重启内核。
+
+`limits` 是按局域网 IP 段的限速（`down` / `up` 单位 kbps，0 表示该方向不限；`device` 留空则用默认路由网卡）：
+
+```json
+{
+  "limits": {
+    "device": "br-lan",
+    "rules": [
+      { "cidr": "192.168.1.50", "down": 2000, "up": 500 },
+      { "cidr": "192.168.1.0/24", "down": 20000, "up": 0 }
+    ]
+  }
+}
+```
+
+限速走系统 `tc`（htb + `ifb` 做上行），与内核无关，需要 root 与 `NET_ADMIN`；下发失败时
+`limits_applied` 为 `false`、`limits_error` 给出失败的命令与原因。
 
 ## 订阅与节点
 

@@ -76,7 +76,7 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		kv("external-controller", ClashAPI),
 		kv("unified-delay", true),
 		kv("tcp-concurrent", true),
-		kv("find-process-mode", "off"),
+		kv("find-process-mode", findProcessMode(lists)),
 		kv("geo-auto-update", true),
 		kv("geo-update-interval", 24),
 		kv("profile", omap{kv("store-selected", true), kv("store-fake-ip", true)}),
@@ -100,6 +100,13 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	}
 	rules := []any{}
 	if store.NormalizeMode(s.Mode) != store.ModeDirect && !lists.Empty() {
+		// 进程最精确，排在最前面（需要 find-process-mode: strict 才生效）
+		for _, p := range lists.DirectProcs {
+			rules = append(rules, procRuleLine(p, "DIRECT"))
+		}
+		for _, p := range lists.ProxyProcs {
+			rules = append(rules, procRuleLine(p, forceProxy))
+		}
 		for _, d := range lists.DirectDomains {
 			rules = append(rules, "DOMAIN-SUFFIX,"+d+",DIRECT")
 		}
@@ -173,6 +180,22 @@ func mihomoProxies(s *store.Settings) ([]any, []string, []string) {
 }
 
 // proxyGroups 生成两个策略组：proxy 手动选择（第一个成员即默认出口）、auto 自动优选。
+// procRuleLine 生成一条按进程匹配的规则：含 / 的用 PROCESS-PATH，其余用 PROCESS-NAME。
+func procRuleLine(p, target string) string {
+	if store.IsPath(p) {
+		return "PROCESS-PATH," + p + "," + target
+	}
+	return "PROCESS-NAME," + p + "," + target
+}
+
+// findProcessMode 只在真有进程规则时才开 strict：默认关掉，省掉每次连接的 /proc 查询。
+func findProcessMode(l store.Lists) string {
+	if len(l.DirectProcs) > 0 || len(l.ProxyProcs) > 0 {
+		return "strict"
+	}
+	return "off"
+}
+
 // domainPolicyKey 把域名列表拼成 mihomo nameserver-policy 的 key：+.example.com 表示含子域。
 func domainPolicyKey(list []string) string {
 	keys := make([]string, 0, len(list))

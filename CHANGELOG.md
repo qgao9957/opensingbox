@@ -2,6 +2,24 @@
 
 ## 未发布
 
+**进程分流与 IP 段限速**
+
+- 黑白名单从四张表扩到六张：新增 `proxy_procs`（强制代理进程）与 `direct_procs`（强制直连进程）。
+  进程条目写名字或完整路径，含 `/` 的按路径精确匹配。进程规则排在所有规则最前面（比域名/IP 更精确）。
+  sing-box 侧生成 route rule 的 `process_name` / `process_path`；mihomo 侧生成 `PROCESS-NAME` / `PROCESS-PATH`，
+  并在存在进程规则时自动把 `find-process-mode` 从 `off` 改为 `strict`（无进程规则仍为 `off`，不白查 `/proc`）。
+- 新增 `limits`：按局域网设备 IP 段限速，`{device, rules:[{cidr,down,up}]}`，单位 kbps，0 表示该方向不限。
+  走系统 `tc`，与内核无关，换内核不丢：下行在 LAN 网卡 egress 建 `htb` 按目的地址分类，
+  上行把该网段 `mirred` 重定向进 `ifb0` 后在 ifb0 egress 按源地址分类；未列入的设备走兜底类不限速。
+  `opensingbox core run` 启动阶段会重新下发，开机自动生效；失败只记日志不影响代理。
+- 面板设置页「黑白名单」补两张进程表，「IP 段限速」新增一张卡片（网卡可留空按默认路由探测）；
+  `/api/settings` 读写 `lists`（含进程表）与 `limits`，响应给 `rate_dev`、`limits_applied`、`limits_error`。
+- 命令行新增 `opensingbox limit [show|dry-run|apply|clear|set <CIDR> <下行> <上行>|rm <CIDR>|dev <网卡>]`，
+  `opensingbox lists set` 支持 `proxy-proc` / `direct-proc`。
+- 实测：sing-box 1.14.11 下 `curl` 命中 `process_name` 走代理（上游死节点返回 502）、`wget` 命中 direct 返回 200；
+  mihomo 1.19.36 日志 `match ProcessName(curl) using DIRECT`。限速在容器内无 `NET_ADMIN`，
+  如实报 `Operation not permitted`，`limit dry-run` 可核对生成的 tc 命令。
+
 **黑白名单（强制代理 / 强制直连）**
 
 - `settings.json` 新增 `lists`：`direct_domains`（强制直连域名）、`proxy_domains`（强制代理域名）、

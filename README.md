@@ -31,7 +31,8 @@
 - **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
 - **国内外分流**：GeoSite-CN / GeoIP-CN 直连，其余走代理；局域网与 DHCP 自动绕过。
 - **自带面板**：左侧导航 + 卡片式控制台，概览 / 订阅 / 节点 / 设置 / 日志五页，默认端口 `3323`。
-- **黑白名单**：按域名或 IP 强制走代理、强制直连（含子域名），优先级高于代理模式；面板「设置 → 黑白名单」或 `opensingbox lists` 管理，局域网段已内置直连。
+- **黑白名单**：按域名、IP 或进程强制走代理、强制直连（含子域名），优先级高于代理模式；面板「设置 → 黑白名单」或 `opensingbox lists` 管理，局域网段已内置直连。
+- **IP 段限速**：按局域网设备的 IP 单独限速（上下行可分别设），走系统 `tc`，与用哪个内核无关；面板「设置 → IP 段限速」或 `opensingbox limit` 管理。
 - **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive / socks / http。
 - **节点热切换**：走 Clash API 切策略组，不重启内核、不断已建立连接。
 - **zashboard 前端**：`/ui/` 直接托管官方前端，同源反代 Clash API，登录态共享。
@@ -98,7 +99,7 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 │   ├── sing-box.json     # sing-box 内核的自动生成配置（JSON）
 │   ├── mihomo.yaml       # mihomo 内核的自动生成配置（YAML）
 │   ├── mihomo/           # mihomo 的工作目录（GeoSite / MMDB 缓存）
-│   ├── settings.json     # 面板设置：内核、模式、端口、密码散列、订阅源、节点、DNS、TUN、黑白名单
+│   ├── settings.json     # 面板设置：内核、模式、端口、密码散列、订阅源、节点、DNS、TUN、黑白名单、限速
 │   └── ruleset/          # geosite-cn.srs / geoip-cn.srs（sing-box 用，安装时下载到本地）
 ├── logs/
 │   ├── core.log
@@ -202,7 +203,7 @@ opensingbox mode           # 查看当前模式
 ## 黑白名单：强制代理 / 强制直连
 
 除了「国内直连、其余走代理」，有些地址需要单独开口子：公司内网要直连，某个被墙的域名即使在国内也要走代理。
-面板「设置 → 黑白名单」四张表，每行一条，保存即重渲染配置并重启内核：
+面板「设置 → 黑白名单」六张表，每行一条，保存即重渲染配置并重启内核：
 
 | 表 | 作用 | 写法 |
 | --- | --- | --- |
@@ -210,8 +211,10 @@ opensingbox mode           # 查看当前模式
 | 强制直连的域名 | 命中就直连，不走代理 | `taobao.com`、`company.internal` |
 | 强制走代理的 IP / 网段 | 命中目标 IP 就走代理 | `8.8.8.8`、`1.1.1.0/24` |
 | 强制直连的 IP / 网段 | 命中目标 IP 就直连 | `203.0.113.9`、`192.168.31.0/24` |
+| 强制走代理的进程 | 这个程序发起的连接走代理 | `telegram`、`/usr/bin/curl` |
+| 强制直连的进程 | 这个程序发起的连接直连 | `qbit-torrent`、`steam` |
 
-命令行同样的四张表：
+命令行同样的六张表：
 
 ```sh
 opensingbox lists                                      # 查看（不传参数）
@@ -219,12 +222,14 @@ opensingbox lists set proxy-dom google.com,openai.com   # 强制代理域名（�
 opensingbox lists set direct-dom taobao.com             # 强制直连域名
 opensingbox lists set proxy-cidr 8.8.8.8,1.1.1.0/24     # 强制代理 IP
 opensingbox lists set direct-cidr 203.0.113.9           # 强制直连 IP
+opensingbox lists set proxy-proc telegram,/usr/bin/curl # 强制代理进程
+opensingbox lists set direct-proc steam                 # 强制直连进程
 opensingbox lists set direct-dom                         # 不给值 = 清空这张表
 ```
 
 规则顺序（两个内核一致，靠顺序表达优先级）：
 
-1. 强制直连域名 → 2. 强制走代理域名 → 3. 强制直连 IP → 4. 强制走代理 IP → 5. 局域网/私网直连 → 6. 国内直连（规则模式）→ 7. 剩下的按模式走
+1. 强制直连进程 → 2. 强制走代理进程 → 3. 强制直连域名 → 4. 强制走代理域名 → 5. 强制直连 IP → 6. 强制走代理 IP → 7. 局域网/私网直连 → 8. 国内直连（规则模式）→ 9. 剩下的按模式走
 
 几个细节：
 
@@ -233,6 +238,51 @@ opensingbox lists set direct-dom                         # 不给值 = 清空这
 - 名单里的域名同时改了 DNS 策略：强制直连域名用直连 DNS 解析，强制代理域名用代理 DNS 解析，避免拿 fake-ip 去判断。
 - 代理模式是 `direct` 时名单不生效（整体不代理，名单没有意义）；`rule` 和 `global` 下都生效。
 - 局域网段（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10 和 `.lan/.local/.arpa` 等后缀）是内置直连，不用另写。
+
+### 按进程分流
+
+进程写名字（`telegram`）或完整路径（`/usr/bin/curl`），含 `/` 的按路径精确匹配：
+
+- sing-box：翻译成 route rule 的 `process_name` / `process_path`（本项目使用的 1.14 实测可用）。
+- mihomo：翻译成 `PROCESS-NAME` / `PROCESS-PATH` 规则，并自动把 `find-process-mode` 从 `off` 切成 `strict`
+  （没有进程规则时保持 `off`，省掉每次连接的 `/proc` 查询）。
+
+两个限制要知道：只有经过 TUN 的连接才认得出进程（其它机器连面板的 mixed 端口也能识别本机进程，但跨机器不行），
+UDP 在部分平台上可能取不到进程；识别进程需要 root 读 `/proc`，本项目的服务本来就以 root 运行。
+
+## IP 段限速
+
+按局域网里设备的 IP 限速，走系统 `tc`（htb），**和用哪个内核无关**：换内核、重启内核都不会丢，改完立刻下发。
+
+面板「设置 → IP 段限速」一张表，每行 `IP或网段 下行kbps 上行kbps`（0 表示该方向不限）：
+
+```
+192.168.1.50 2000 500        # 这台设备：下行 2Mbps、上行 500kbps
+192.168.1.0/24 20000 0       # 整段限下行 20Mbps，上行不限
+```
+
+```sh
+opensingbox limit                             # 看当前条目与限速网卡
+opensingbox limit set 192.168.1.50 2000 500   # 加/改一台设备（0 = 该方向不限）
+opensingbox limit rm 192.168.1.50             # 删一条
+opensingbox limit dev br-lan                  # 指定网卡（不写就用默认路由网卡）
+opensingbox limit dry-run                     # 只打印将要执行的 tc 命令
+opensingbox limit apply                       # 重新下发
+opensingbox limit clear                        # 撤掉全部限速
+```
+
+实现方式：
+
+- 下行（路由器 → 设备）：局域网网卡 egress 上建 `htb`，按目的地址分类；没列入的设备走兜底类，不限速。
+- 上行（设备 → 路由器）：网卡 ingress 不能直接整形，先把该网段 `mirred` 重定向进 `ifb0`，再在 `ifb0` 的 egress 上按源地址分类。
+- 只影响经 LAN 网卡的流量，TUN 内部流量不参与整形。
+- 开机时随内核一起下发（`opensingbox core run` 启动阶段执行），失败只记日志、不影响代理启动。
+
+两点注意：
+
+- 需要 root 和 `NET_ADMIN`；容器里通常拿不到，会如实报 `Operation not permitted`。
+- 上行依赖 `ifb` 模块（OpenWrt 一般自带，`modprobe ifb`）。
+- `tc qdisc ... root` 是替换该网卡的根队列，所以**如果这台机器上已经跑着 SQM / cake 之类的整形，会被这套限速覆盖**，两者选一个用。
 
 ## 订阅合并与对外订阅
 

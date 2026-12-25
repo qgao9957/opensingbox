@@ -255,6 +255,8 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"core":       store.NormalizeCore(s.Core),
 			"mode":       store.NormalizeMode(s.Mode),
 			"lists":      s.Lists.Clean(),
+			"limits":     s.Limits.Normalize(),
+			"rate_dev":   core.RateDevice(s.Limits),
 		})
 		return
 	}
@@ -263,13 +265,14 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		PanelPort *int         `json:"panel_port"`
-		SubURL    *string      `json:"sub_url"`
-		DNS       *store.DNS   `json:"dns"`
-		TUN       *store.TUN   `json:"tun"`
-		Core      *string      `json:"core"`
-		Mode      *string      `json:"mode"`
-		Lists     *store.Lists `json:"lists"`
+		PanelPort *int          `json:"panel_port"`
+		SubURL    *string       `json:"sub_url"`
+		DNS       *store.DNS    `json:"dns"`
+		TUN       *store.TUN    `json:"tun"`
+		Core      *string       `json:"core"`
+		Mode      *string       `json:"mode"`
+		Lists     *store.Lists  `json:"lists"`
+		Limits    *store.Limits `json:"limits"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
@@ -306,6 +309,14 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Lists != nil {
 		s.Lists = req.Lists.Clean()
+	}
+	limitsChanged := false
+	if req.Limits != nil {
+		next := req.Limits.Normalize()
+		if !limitsEqual(next, s.Limits.Normalize()) {
+			s.Limits = next
+			limitsChanged = true
+		}
 	}
 	if req.SubURL != nil {
 		s.SubURL = strings.TrimSpace(*req.SubURL)
@@ -345,6 +356,14 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if !portChanged {
 		if err := sv.applyCore(); err != nil {
 			resp["warn"] = err.Error()
+		}
+	}
+	if limitsChanged {
+		// 限速是系统层的 tc，和内核无关：保存就立刻重新下发，失败不阻断保存但要说清楚。
+		resp["limits_applied"] = true
+		if err := core.ApplyLimits(s.Limits); err != nil {
+			resp["limits_applied"] = false
+			resp["limits_error"] = err.Error()
 		}
 	}
 	writeJSON(w, 200, resp)
@@ -1013,4 +1032,17 @@ func clashPut(path string, body any) error {
 		return errors.New("clash api 返回 " + resp.Status)
 	}
 	return nil
+}
+
+// limitsEqual 用来判断限速配置是否真的变了（变了才重新下发 tc）。
+func limitsEqual(a, b store.Limits) bool {
+	if a.Device != b.Device || len(a.Rules) != len(b.Rules) {
+		return false
+	}
+	for i := range a.Rules {
+		if a.Rules[i] != b.Rules[i] {
+			return false
+		}
+	}
+	return true
 }

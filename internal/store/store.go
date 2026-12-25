@@ -171,13 +171,15 @@ func (n Node) NeedsMihomo() bool {
 	return strings.EqualFold(n.Type, "naive")
 }
 
-// Lists 是黑白名单：按域名或 IP 强制走代理、强制直连。
+// Lists 是黑白名单：按域名、IP 或进程名强制走代理、强制直连。
 // 私网直连（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10）是内置行为，不在这里重复。
 type Lists struct {
 	DirectDomains []string `json:"direct_domains"` // 强制直连的域名（含子域名）
 	ProxyDomains  []string `json:"proxy_domains"`  // 强制走代理的域名（含子域名）
 	DirectCIDRs   []string `json:"direct_cidrs"`   // 强制直连的 IP / CIDR
 	ProxyCIDRs    []string `json:"proxy_cidrs"`    // 强制走代理的 IP / CIDR
+	DirectProcs   []string `json:"direct_procs"`   // 强制直连的进程（名字或完整路径）
+	ProxyProcs    []string `json:"proxy_procs"`    // 强制走代理的进程（名字或完整路径）
 }
 
 // Clean 把名单洗成可用形式：域名统一小写、去掉 *. 与前导点，IP 统一成 CIDR，去重保序。
@@ -187,13 +189,16 @@ func (l Lists) Clean() Lists {
 		ProxyDomains:  cleanDomains(l.ProxyDomains),
 		DirectCIDRs:   cleanCIDRs(l.DirectCIDRs),
 		ProxyCIDRs:    cleanCIDRs(l.ProxyCIDRs),
+		DirectProcs:   cleanProcs(l.DirectProcs),
+		ProxyProcs:    cleanProcs(l.ProxyProcs),
 	}
 }
 
 // Empty 报告四张表是不是都空。
 func (l Lists) Empty() bool {
 	return len(l.DirectDomains) == 0 && len(l.ProxyDomains) == 0 &&
-		len(l.DirectCIDRs) == 0 && len(l.ProxyCIDRs) == 0
+		len(l.DirectCIDRs) == 0 && len(l.ProxyCIDRs) == 0 &&
+		len(l.DirectProcs) == 0 && len(l.ProxyProcs) == 0
 }
 
 func cleanDomains(in []string) []string {
@@ -215,6 +220,26 @@ func cleanDomains(in []string) []string {
 	}
 	return out
 }
+
+func cleanProcs(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		p := strings.TrimSpace(v)
+		p = strings.Trim(p, "\"'")
+		if p == "" || strings.ContainsAny(p, " \t") {
+			continue
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// IsPath 报告进程条目是完整路径还是单纯的进程名。
+func IsPath(p string) bool { return strings.Contains(p, "/") }
 
 func cleanCIDRs(in []string) []string {
 	out := make([]string, 0, len(in))
@@ -254,6 +279,39 @@ type SubSource struct {
 	Disabled bool   `json:"disabled"`
 }
 
+// RateLimit 是对某个源 IP 段（局域网里的一台或一批设备）的限速，单位 kbit/s，0 表示该方向不限。
+type RateLimit struct {
+	CIDR string `json:"cidr"`
+	Down int    `json:"down"`
+	Up   int    `json:"up"`
+}
+
+// Limits 是限速配置。Device 为空时按默认路由自动选网卡。
+type Limits struct {
+	Device string      `json:"device"`
+	Rules  []RateLimit `json:"rules"`
+}
+
+// Normalize 丢掉非法 CIDR 与两个方向都不限的条目，并把 CIDR 归一化。
+func (l Limits) Normalize() Limits {
+	out := Limits{Device: strings.TrimSpace(l.Device)}
+	out.Rules = make([]RateLimit, 0, len(l.Rules))
+	seen := make(map[string]bool, len(l.Rules))
+	for _, r := range l.Rules {
+		c := cleanCIDRs([]string{r.CIDR})
+		if len(c) == 0 || (r.Down <= 0 && r.Up <= 0) {
+			continue
+		}
+		key := c[0]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out.Rules = append(out.Rules, RateLimit{CIDR: key, Down: r.Down, Up: r.Up})
+	}
+	return out
+}
+
 // Settings 是面板数据目录里的全部可管理状态。
 type Settings struct {
 	Version      int         `json:"version"`
@@ -271,6 +329,7 @@ type Settings struct {
 	DNS          DNS         `json:"dns"`
 	TUN          TUN         `json:"tun"`
 	Lists        Lists       `json:"lists"`
+	Limits       Limits      `json:"limits"`
 }
 
 // Default 返回一份可以立即运行的默认设置。

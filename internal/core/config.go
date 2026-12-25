@@ -128,6 +128,13 @@ func Build(s *store.Settings) (map[string]any, error) {
 	if mode != store.ModeDirect && !lists.Empty() {
 		// final 已经按「过滤后还剩几个可用节点」算过，没节点时是 direct。
 		forceProxy := final
+		// 进程最精确，排在最前面：某个程序强制直连，就别被域名名单抢走。
+		if r := procRule(lists.DirectProcs, "direct"); r != nil {
+			routeRules = append(routeRules, r)
+		}
+		if r := procRule(lists.ProxyProcs, forceProxy); r != nil {
+			routeRules = append(routeRules, r)
+		}
 		if len(lists.DirectDomains) > 0 {
 			routeRules = append(routeRules, map[string]any{"domain_suffix": lists.DirectDomains, "outbound": "direct"})
 		}
@@ -203,6 +210,31 @@ func Build(s *store.Settings) (map[string]any, error) {
 		},
 	}
 	return cfg, nil
+}
+
+// procRule 把进程表编成一条 sing-box 规则：含 / 的按完整路径匹配，其余按进程名匹配。
+// 进程匹配需要内核有权限读 /proc（本项目以 root 运行），否则这条规则不会命中。
+func procRule(procs []string, outbound string) map[string]any {
+	if len(procs) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(procs))
+	paths := make([]string, 0, len(procs))
+	for _, p := range procs {
+		if store.IsPath(p) {
+			paths = append(paths, p)
+		} else {
+			names = append(names, p)
+		}
+	}
+	r := map[string]any{"outbound": outbound}
+	if len(names) > 0 {
+		r["process_name"] = names
+	}
+	if len(paths) > 0 {
+		r["process_path"] = paths
+	}
+	return r
 }
 
 // routeRuleSets 只在规则模式下加载国内规则集，全局/直连模式不必白下载。
