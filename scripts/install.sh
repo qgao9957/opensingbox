@@ -133,7 +133,8 @@ run_t() { # run_t <秒> <命令...>
 install_deps() {
   [ "$SKIP_DEPS" = "1" ] && { warn "按参数跳过系统依赖"; return 0; }
   if [ "$INIT" = "openwrt" ]; then
-    PKGS="ca-bundle kmod-tun ip-full"
+    # nftables：sing-box 的 auto_route 要用 nft；tc / kmod-*：面板里的 IP 段限速要用
+    PKGS="ca-bundle kmod-tun ip-full nftables tc kmod-ifb kmod-sched-core"
     if command -v apk >/dev/null 2>&1; then
       run_t 180 apk update >/dev/null 2>&1 || true
       for p in $PKGS; do run_t 240 apk add --no-cache "$p" >/dev/null 2>&1 || warn "apk 装不上 $p（可稍后手动装）"; done
@@ -193,8 +194,12 @@ if [ -n "$SINGBOX_FILE" ]; then
   log "使用本地 sing-box：$SINGBOX_FILE"
   cp "$SINGBOX_FILE" "$TMP/sing-box"
 else
-  log "下载 sing-box $SB_NUM（linux-$ARCH）"
-  gh_file "https://github.com/SagerNet/sing-box/releases/download/$SB_VER/sing-box-$SB_NUM-linux-$ARCH.tar.gz" "$TMP/sb.tar.gz" \
+  # OpenWrt 是 musl，官方 glibc 包要 libc.so.6 / ld-linux，装上去直接起不来。
+  # 官方同时提供 -musl 静态包（naive 出站静态编入，不需要 libcronet.so），OpenWrt 一律用它。
+  SB_FLAVOR=""
+  if [ "$INIT" = "openwrt" ]; then SB_FLAVOR="-musl"; fi
+  log "下载 sing-box $SB_NUM（linux-$ARCH$SB_FLAVOR）"
+  gh_file "https://github.com/SagerNet/sing-box/releases/download/$SB_VER/sing-box-$SB_NUM-linux-$ARCH$SB_FLAVOR.tar.gz" "$TMP/sb.tar.gz" \
     || die "sing-box 下载失败，可以加 --mirror https://ghfast.top 重试"
   tar xzf "$TMP/sb.tar.gz" -C "$TMP"
   src="$(find "$TMP" -maxdepth 2 -type f -name sing-box | head -1)"
@@ -213,8 +218,10 @@ if [ -z "$SINGBOX_FILE" ]; then
 fi
 if [ -n "$CRONET_SO" ]; then
   install -m 644 "$CRONET_SO" "$ROOT/bin/libcronet.so" && log "已安装 libcronet.so（sing-box 的 naive 出站需要它）"
+elif [ "${SB_FLAVOR:-}" = "-musl" ]; then
+  log "musl 静态包：cronet 已静态编进二进制，不需要 libcronet.so"
 else
-  warn "安装包里没有 libcronet.so：sing-box 下 naive 节点会被跳过（不影响其它协议）"
+  warn "安装包里没有 libcronet.so：sing-box 下 naive 节点可能跑不了（其它协议不受影响，面板会按实测标出）"
 fi
 
 # ---------- mihomo（可选内核） ----------
@@ -439,7 +446,7 @@ opensingbox $VERSION 安装完成
   面板地址 : http://$LANIP:$PANEL_PORT
   首次打开 : 设置面板密码（至少 6 位）
   当前内核 : $CORE
-  切换内核 : opensingbox core use mihomo（naive 协议只有 mihomo 能用）
+  切换内核 : opensingbox core use mihomo（两个内核都支持 naive，按实测能力自动判定）
   命令行   : opensingbox status / port / sub <订阅链接> / core restart
   内核日志 : $ROOT/logs/core.log
 

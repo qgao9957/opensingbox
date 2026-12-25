@@ -165,7 +165,7 @@ type Node struct {
 	Outbound map[string]any `json:"outbound"`
 }
 
-// NeedsMihomo 标记「naive 这类节点」：mihomo 1.19.36+ 原生支持，sing-box 需 cronet 库才能跑。
+// NeedsMihomo 标记「naive 这类节点」：mihomo 1.19.36+ 原生支持，sing-box 要带 naive 出站的构建（glibc 包需 libcronet.so，musl 包已静态编入）。
 // 真正放不放行由 core.NaiveSupported() 探测当前二进制决定，这里只标类型。
 func (n Node) NeedsMihomo() bool {
 	return strings.EqualFold(n.Type, "naive")

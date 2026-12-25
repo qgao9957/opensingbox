@@ -143,7 +143,7 @@ func cmdStatus() error {
 	fmt.Printf("内核版本  : %s\n", or(ver, "-"))
 	fmt.Printf("代理模式  : %s（%s）\n", store.ModeLabel(s.Mode), store.NormalizeMode(s.Mode))
 	fmt.Printf("面板端口  : %d\n", s.PanelPort)
-	fmt.Printf("节点数    : %d（其中 %d 个 naive：mihomo 1.19.36+ 原生支持，sing-box 需 cronet）\n", len(s.Nodes), countMihomoOnly(s))
+	fmt.Printf("节点数    : %d（其中 %d 个 naive：mihomo 1.19.36+ 原生支持，sing-box 需带 naive 出站的构建）\n", len(s.Nodes), countMihomoOnly(s))
 	fmt.Printf("订阅更新  : %s\n", or(s.SubUpdated, "-"))
 	fmt.Printf("当前选择  : %s\n", or(s.Selected, "auto"))
 	return nil

@@ -256,7 +256,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
             <option value="mihomo">mihomo</option>
           </select>
           <button class="btn" id="core-apply">切换内核</button>
-          <span class="hint" id="core-hint">naive 节点：mihomo 1.19.36+ 原生支持；sing-box 需要 cronet 库</span>
+          <span class="hint" id="core-hint">naive 节点：mihomo 1.19.36+ 原生支持；sing-box 需要带 naive 出站的构建</span>
         </div>
         <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
           <span class="hint">代理模式</span>
@@ -518,7 +518,7 @@ async function loadStatus(){
   }else if(s.core!=='mihomo'&&s.naive_singbox){
     $('#core-hint').textContent='当前 sing-box 支持 naive（cronet 可用）';
   }else{
-    $('#core-hint').textContent='naive 节点：mihomo 1.19.36+ 原生支持；sing-box 需要 cronet 库';
+    $('#core-hint').textContent='naive 节点：mihomo 1.19.36+ 原生支持；sing-box 需要带 naive 出站的构建';
   }
   // 代理模式：侧栏 + 概览分段按钮 + 设置页下拉
   store_mode=s.mode||'rule';

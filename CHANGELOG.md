@@ -2,6 +2,16 @@
 
 ## 未发布
 
+**OpenWrt 安装修正：改用 musl 静态包**
+
+- 修掉一个会让 OpenWrt 装机直接失败的问题：脚本原先一律下载官方 `linux-<arch>` 包，而 1.14 的 glibc 包
+  是动态链接的（`NEEDED libc.so.6 / libdl.so.2 / libpthread.so.0`，解释器 `ld-linux-*.so.1`），
+  OpenWrt 是 musl，装上后 `sing-box` 直接起不来。现在识别到 OpenWrt 时改下官方 `-musl` 静态包。
+- musl 静态包把 cronet 静态编进二进制（目录里没有 `libcronet.so`），实测 `naive` 最小配置 `check` 通过，
+  所以 OpenWrt 上 sing-box 也能跑 naive，不再提示「缺 cronet」；安装脚本与面板文案同步更正。
+- OpenWrt 依赖补 `nftables`（sing-box `auto_route` 要用 nft）以及 `tc`、`kmod-ifb`、`kmod-sched-core`
+  （IP 段限速要用），装不上只 warn 不中断。
+
 **进程分流与 IP 段限速**
 
 - 黑白名单从四张表扩到六张：新增 `proxy_procs`（强制代理进程）与 `direct_procs`（强制直连进程）。

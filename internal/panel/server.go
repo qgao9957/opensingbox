@@ -222,7 +222,7 @@ func (sv *Server) status() map[string]any {
 		"panel_port":   s.PanelPort,
 		"nodes":        len(s.Nodes),
 		"nodes_mihomo": mihomoOnly,
-		// 当前 bin/sing-box 是否带得动 naive（需 cronet 库）。false 时 sing-box 下 naive 节点会被跳过。
+		// 当前 bin/sing-box 是否带得动 naive（带 with_naive_outbound 即可；glibc 包还要 cronet 库）。false 时 sing-box 下 naive 节点会被跳过。
 		"naive_singbox": core.NaiveSupported(),
 		// 当前 bin/mihomo 是否 >= 1.19.36（naive 出站从该版本才加入）。false 时 mihomo 下 naive 节点会被跳过。
 		"naive_mihomo": core.MihomoNaiveSupported(),

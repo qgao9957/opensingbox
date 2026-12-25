@@ -3,8 +3,8 @@
 // 支持：ss / vmess / vless / trojan / hysteria2 / tuic / naive 的常见分享链接。
 // 订阅既可以是明文的多行链接，也可以是整段 base64（机场常见做法）。
 //
-// 注意 naive 只有 mihomo 内核能用：sing-box 官方发行版缺 libcronet，
-// 把 naive 写进它的配置会让内核直接启动失败，所以 core.Build 会跳过这类节点。
+// 注意 naive 要按内核分别判定：sing-box 需要带 with_naive_outbound 的构建（glibc 包还要 libcronet.so 同目录，
+// musl 静态包已把 cronet 编进二进制），mihomo 需要 1.19.36+；满足不了的节点会被标记并跳过，避免内核起不来。
 package sub
 
 import (

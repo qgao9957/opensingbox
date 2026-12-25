@@ -25,7 +25,7 @@
 
 - **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
 - **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
-- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），但它要加载 Chromium 的 `libcronet.so`——官方 Linux 包里带了这个 so，但只有和 sing-box 二进制放在同一目录才会被加载，只拷二进制就会 `cronet: library not found` 后 FATAL（本项目安装脚本会把两者一起装到 `bin/`）。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
+- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），但它要加载 Chromium 的 `libcronet.so`——官方 Linux 包里带了这个 so，但只有和 sing-box 二进制放在同一目录才会被加载，只拷二进制就会 `cronet: library not found` 后 FATAL（本项目安装脚本会把两者一起装到 `bin/`）。OpenWrt（musl）上安装脚本会改用官方 `-musl` 静态包，cronet 被静态编进二进制，不需要 `libcronet.so`（实测 `naive` 配置 `check` 通过）。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
 - **三种代理模式**：规则代理 / 全局代理 / 直连，面板点一下就切，也可以 `opensingbox mode global`。
 - **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
@@ -92,7 +92,7 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 /opt/opensingbox/
 ├── bin/
 │   ├── sing-box          # SagerNet 官方发行版二进制（GPL-3.0）
-│   ├── libcronet.so      # sing-box 的 naive 出站要加载的同目录动态库（官方包自带，BSD-3）
+│   ├── libcronet.so      # glibc 包才需要：sing-box 的 naive 出站加载的同目录动态库（OpenWrt 用 musl 静态包，没有这个文件）
 │   ├── mihomo            # MetaCubeX 官方发行版二进制（GPL-3.0）
 │   └── opensingbox       # 本仓库构建的面板 + CLI（MIT）
 ├── data/
@@ -127,7 +127,7 @@ opensingbox sub list        # 列出订阅源
 opensingbox sub merge       # 多源拉取合并
 opensingbox sub url         # 打印对外订阅地址
 opensingbox mode global     # 切代理模式（rule / global / direct）
-opensingbox core status     # 当前内核、节点数、其中只有 mihomo 能用的节点数
+opensingbox core status     # 当前内核、节点数、其中 naive 类节点的数量
 opensingbox core use mihomo # 切到 mihomo（配置自动重生成并重启内核）
 opensingbox core restart    # 重启内核
 opensingbox config render   # 只生成并校验配置
@@ -165,7 +165,7 @@ opensingbox logs            # 看内核日志末尾
 | 配置 | `data/sing-box.json` | `data/mihomo.yaml` |
 | 分流规则 | GeoSite-CN / GeoIP-CN 规则集 | `GEOSITE,cn` / `GEOIP,CN` |
 | ss / vmess / vless / trojan / hysteria2 / tuic | ✅ | ✅ |
-| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+），需要 `libcronet.so` 与二进制同目录；探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
+| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+）；glibc 包需要 `libcronet.so` 与二进制同目录，OpenWrt 的 musl 静态包已把 cronet 静态编入；探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
 
 切换方式两种，效果一样：
 
@@ -325,7 +325,7 @@ opensingbox sub url           # 打印对外订阅地址
 | 系统 | 状态 | 说明 |
 | --- | --- | --- |
 | Debian / Ubuntu | ✅ | systemd，自动补 nftables、iproute2、ca-certificates |
-| OpenWrt（opkg） | ✅ | procd 服务，自动补 kmod-tun、ip-full |
+| OpenWrt（opkg） | ✅ | procd 服务，自动补 kmod-tun、ip-full；内核自动换成官方 **musl 静态包**（glibc 包在 musl 上起不来） |
 | OpenWrt 衍生（apk） | ✅ | 如 OpenWrt 24.10+ / ImmortalWrt，用 apk 装依赖 |
 | Alpine 等其它 Linux | ⚠️ | 有 systemd 或 procd 才能装服务；否则用 `--no-service` 手动起 |
 | 容器 / WSL | ⚠️ | 无 systemd 时用 `OPENSINGBOX_INIT=systemd --no-service` 调试，TUN 需要 `--privileged` |
@@ -391,6 +391,8 @@ sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三�
 - **sing-box**：1.13.0 起编进了 `with_naive_outbound`，运行时按 `$ORIGIN` 找 `libcronet.so`——
   官方 Linux 包把这个 so 一起发了，但只拷二进制就找不到，配置一加载就 `cronet: library not found` 然后 FATAL。
   本项目安装脚本会把 `libcronet.so` 和二进制一起装进 `bin/`；手工替换内核时记得把 so 也放到同一目录。
+  OpenWrt 是 musl，安装脚本自动下载官方 `-musl` 静态包（cronet 已静态编入、没有 so 文件），
+  glibc 包在 OpenWrt 上会因为缺 `libc.so.6` / `ld-linux` 直接起不来。
   面板会拿当前 `bin/sing-box` 试跑一份最小 naive 配置来判定，探不过就在 sing-box 下跳过这些节点。
 
 把 `bin/mihomo` 换成 1.19.36+，或把 `bin/sing-box` 连同官方包里的 `libcronet.so` 一起放进 `bin/`，
