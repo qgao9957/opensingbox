@@ -1,0 +1,304 @@
+// Package core 负责把面板设置编译成 sing-box 配置并管理内核进程。
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/qgao9957/opensingbox/internal/store"
+)
+
+// ClashAPI 是内核 Clash API 的监听地址（只监听回环，由面板反代给前端）。
+const ClashAPI = "127.0.0.1:9090"
+
+// RuleSet 是内置的分流规则集来源（sing-box 官方 rule-set 仓库）。
+var RuleSet = struct {
+	GeoSiteCN string
+	GeoIPCN   string
+}{
+	GeoSiteCN: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+	GeoIPCN:   "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+}
+
+// Build 生成完整的 sing-box 配置。
+func Build(s *store.Settings) (map[string]any, error) {
+	nodes := make([]any, 0, len(s.Nodes))
+	nodeTags := make([]string, 0, len(s.Nodes))
+	for _, n := range s.Nodes {
+		if n.Tag == "" || n.Outbound == nil {
+			continue
+		}
+		obj := map[string]any{}
+		for k, v := range n.Outbound {
+			obj[k] = v
+		}
+		obj["tag"] = n.Tag
+		nodes = append(nodes, obj)
+		nodeTags = append(nodeTags, n.Tag)
+	}
+
+	outbounds := make([]any, 0, len(nodes)+4)
+	final := "direct"
+	if len(nodeTags) > 0 {
+		outbounds = append(outbounds, map[string]any{
+			"type":      "selector",
+			"tag":       "proxy",
+			"outbounds": append([]string{"auto"}, nodeTags...),
+			"default":   pickDefault(s.Selected, nodeTags),
+		})
+		outbounds = append(outbounds, map[string]any{
+			"type":      "urltest",
+			"tag":       "auto",
+			"outbounds": nodeTags,
+			"url":       "https://www.gstatic.com/generate_204",
+			"interval":  "10m",
+			"tolerance": 50,
+		})
+		outbounds = append(outbounds, nodes...)
+		final = "proxy"
+	}
+	outbounds = append(outbounds,
+		map[string]any{"type": "direct", "tag": "direct"},
+		map[string]any{"type": "block", "tag": "block"},
+	)
+
+	tunAddress := s.TUN.Address
+	if tunAddress == "" {
+		tunAddress = "172.19.0.1/30"
+	}
+	stack := s.TUN.Stack
+	if stack == "" {
+		stack = "gvisor"
+	}
+	mtu := s.TUN.MTU
+	if mtu <= 0 {
+		mtu = 9000
+	}
+
+	dnsDirect := s.DNS.Direct
+	if dnsDirect == "" {
+		dnsDirect = "223.5.5.5"
+	}
+	dnsProxy := s.DNS.Proxy
+	if dnsProxy == "" {
+		dnsProxy = "https://1.1.1.1/dns-query"
+	}
+
+	cfg := map[string]any{
+		"log": map[string]any{
+			"level":     "info",
+			"timestamp": true,
+			"output":    store.CoreLogPath(),
+		},
+		"dns": map[string]any{
+			"servers": []any{
+				dnsServer("dns-direct", dnsDirect, "direct"),
+				dnsServer("dns-proxy", dnsProxy, proxyDetour(final)),
+			},
+			"rules": []any{
+				map[string]any{"rule_set": []string{"geosite-cn"}, "server": "dns-direct"},
+				// 局域网名字和反向解析交给直连 DNS，不要送去代理 DNS
+				map[string]any{
+					"domain_suffix": []string{".lan", ".local", ".home.arpa", ".arpa", ".internal"},
+					"server":        "dns-direct",
+				},
+			},
+			"final":    "dns-proxy",
+			"strategy": "prefer_ipv4",
+		},
+		"inbounds": []any{
+			map[string]any{
+				"type":           "tun",
+				"tag":            "tun-in",
+				"interface_name": "opensingbox0",
+				"address":        []string{tunAddress},
+				"mtu":            mtu,
+				"auto_route":     true,
+				"strict_route":   false,
+				"stack":          stack,
+			},
+			map[string]any{
+				"type":        "mixed",
+				"tag":         "mixed-in",
+				"listen":      "127.0.0.1",
+				"listen_port": 7890,
+			},
+		},
+		"outbounds": outbounds,
+		"route": map[string]any{
+			"rules": []any{
+				map[string]any{"action": "sniff"},
+				map[string]any{"protocol": "dns", "action": "hijack-dns"},
+				map[string]any{"ip_is_private": true, "outbound": "direct"},
+				map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": "direct"},
+				map[string]any{"rule_set": []string{"geoip-cn"}, "outbound": "direct"},
+			},
+			"rule_set":                ruleSets(),
+			"final":                   final,
+			"auto_detect_interface":   true,
+			"default_domain_resolver": "dns-direct",
+		},
+		"experimental": map[string]any{
+			"clash_api": map[string]any{
+				"external_controller": ClashAPI,
+				"default_mode":        "rule",
+			},
+			"cache_file": map[string]any{
+				"enabled": true,
+				"path":    filepath.Join(store.DataDir(), "cache.db"),
+			},
+		},
+	}
+	return cfg, nil
+}
+
+func proxyDetour(final string) string {
+	if final == "proxy" {
+		return "proxy"
+	}
+	return ""
+}
+
+func pickDefault(selected string, tags []string) string {
+	if selected == "auto" || selected == "" {
+		return "auto"
+	}
+	for _, t := range tags {
+		if t == selected {
+			return selected
+		}
+	}
+	return "auto"
+}
+
+// dnsServer 生成 sing-box 1.12+ 的新式 DNS 服务器对象。
+// 地址形如 223.5.5.5、https://1.1.1.1/dns-query、tls://8.8.8.8、quic://1.1.1.1。
+func dnsServer(tag, addr, detour string) map[string]any {
+	scheme := ""
+	rest := addr
+	if i := strings.Index(addr, "://"); i > 0 {
+		scheme = strings.ToLower(addr[:i])
+		rest = addr[i+3:]
+	}
+	host, path := rest, ""
+	if i := strings.Index(rest, "/"); i >= 0 {
+		host, path = rest[:i], rest[i:]
+	}
+	obj := map[string]any{"tag": tag}
+	// detour 留空表示走默认出口；指向内置 direct 出站会被内核拒绝。
+	if detour != "" && detour != "direct" {
+		obj["detour"] = detour
+	}
+	switch scheme {
+	case "https":
+		obj["type"] = "https"
+		obj["server"] = host
+		if path != "" {
+			obj["path"] = path
+		}
+	case "tls":
+		obj["type"] = "tls"
+		obj["server"] = host
+	case "tcp":
+		obj["type"] = "tcp"
+		obj["server"] = host
+	case "quic":
+		obj["type"] = "quic"
+		obj["server"] = host
+	case "h3":
+		obj["type"] = "h3"
+		obj["server"] = host
+		if path != "" {
+			obj["path"] = path
+		}
+	default:
+		obj["type"] = "udp"
+		obj["server"] = host
+	}
+	return obj
+}
+
+func remoteRuleSet(tag, url string) map[string]any {
+	return map[string]any{
+		"tag":             tag,
+		"type":            "remote",
+		"format":          "binary",
+		"url":             url,
+		"update_interval": "1d",
+		// 显式给一个 http_client，避免内核启动时依赖"默认出站"下载规则集
+		"http_client": map[string]any{},
+	}
+}
+
+// RuleSetDir 是安装脚本下载规则集的落盘目录。
+func RuleSetDir() string { return filepath.Join(store.DataDir(), "ruleset") }
+
+// ruleSets 优先用安装时下载到本地的规则集：启动更快，也不依赖任何出站能连通。
+// 本地文件缺失时退回远程地址，保证面板改配置后仍能起来。
+func ruleSets() []any {
+	items := []struct {
+		tag  string
+		url  string
+		file string
+	}{
+		{"geosite-cn", RuleSet.GeoSiteCN, "geosite-cn.srs"},
+		{"geoip-cn", RuleSet.GeoIPCN, "geoip-cn.srs"},
+	}
+	out := make([]any, 0, len(items))
+	for _, it := range items {
+		p := filepath.Join(RuleSetDir(), it.file)
+		if fi, err := os.Stat(p); err == nil && fi.Size() > 0 {
+			out = append(out, map[string]any{
+				"tag":    it.tag,
+				"type":   "local",
+				"format": "binary",
+				"path":   p,
+			})
+			continue
+		}
+		out = append(out, remoteRuleSet(it.tag, it.url))
+	}
+	return out
+}
+
+// Render 把配置序列化成带缩进的 JSON。
+func Render(s *store.Settings) ([]byte, error) {
+	cfg, err := Build(s)
+	if err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// WriteConfig 生成并原子写入配置文件。
+func WriteConfig(s *store.Settings) error {
+	b, err := Render(s)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(store.DataDir(), 0o755); err != nil {
+		return err
+	}
+	tmp := store.ConfigPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, store.ConfigPath())
+}
+
+// Check 用内核自带的 check 子命令校验配置文件。
+func Check(path string) error {
+	bin := store.CorePath()
+	if _, err := os.Stat(bin); err != nil {
+		return fmt.Errorf("找不到内核 %s，请先运行安装脚本", bin)
+	}
+	out, err := exec.Command(bin, "check", "-c", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("配置校验失败：%s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
