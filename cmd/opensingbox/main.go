@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -46,6 +47,8 @@ func main() {
 		err = cmdSub(rest)
 	case "core":
 		err = cmdCore(rest)
+	case "mode":
+		err = cmdMode(rest)
 	case "logs":
 		err = cmdLogs(rest)
 	case "update":
@@ -74,7 +77,12 @@ func usage() {
   port [端口]           查看或修改面板端口（不带参数=查看）
   password <新密码>     重设面板密码（忘记密码时用）
   config [render|show]  重新生成配置 / 查看当前配置
-  sub <链接|文件|-->    导入订阅（- 表示从标准输入读取）
+  mode [rule|global|direct]   查看或切换代理模式（规则 / 全局 / 直连）
+  sub <链接|文件|-->    导入单条订阅（- 表示从标准输入读取）
+  sub add [名称] <链接> 添加一条订阅源（用于多源合并）
+  sub list              列出订阅源
+  sub merge             拉取全部订阅源并合并、对外发布
+  sub url               打印对外订阅地址
   core <start|stop|restart|status>
   core use <sing-box|mihomo>   切换内核
   core run              前台拉起当前内核（由服务管理器调用）
@@ -127,6 +135,7 @@ func cmdStatus() error {
 	fmt.Printf("服务管理  : %s\n", svc.Kind())
 	fmt.Printf("内核      : %s（%s，Clash API %s）\n", store.NormalizeCore(s.Core), state, core.ClashAPI)
 	fmt.Printf("内核版本  : %s\n", or(ver, "-"))
+	fmt.Printf("代理模式  : %s（%s）\n", store.ModeLabel(s.Mode), store.NormalizeMode(s.Mode))
 	fmt.Printf("面板端口  : %d\n", s.PanelPort)
 	fmt.Printf("节点数    : %d（其中 %d 个只有 mihomo 能用）\n", len(s.Nodes), countMihomoOnly(s))
 	fmt.Printf("订阅更新  : %s\n", or(s.SubUpdated, "-"))
@@ -219,7 +228,17 @@ func countMihomoOnly(s *store.Settings) int {
 
 func cmdSub(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("用法：opensingbox sub <订阅链接|文件路径|->")
+		return fmt.Errorf("用法：opensingbox sub <链接|文件|-> 或 sub add|list|merge|url")
+	}
+	switch args[0] {
+	case "add":
+		return cmdSubAdd(args[1:])
+	case "list":
+		return cmdSubList()
+	case "merge":
+		return cmdSubMerge(args[1:])
+	case "url":
+		return cmdSubURL()
 	}
 	src := args[0]
 	var raw string
@@ -494,3 +513,174 @@ func or(v, def string) string {
 	}
 	return v
 }
+
+// cmdMode 查看或切换代理模式：规则 / 全局 / 直连。
+func cmdMode(args []string) error {
+	noRestart := false
+	if len(args) > 1 && args[1] == "--no-restart" {
+		noRestart = true
+	}
+	s := mustLoad()
+	if len(args) == 0 {
+		fmt.Printf("%s（%s）\n", store.ModeLabel(s.Mode), store.NormalizeMode(s.Mode))
+		return nil
+	}
+	if !store.ValidMode(args[0]) {
+		return fmt.Errorf("用法：opensingbox mode <rule|global|direct>")
+	}
+	next := store.NormalizeMode(args[0])
+	s.Mode = next
+	if err := s.Save(); err != nil {
+		return err
+	}
+	if err := core.WriteConfig(s); err != nil {
+		return err
+	}
+	if err := core.Check(store.ConfigPathFor(s.Core)); err != nil {
+		return err
+	}
+	if noRestart {
+		fmt.Printf("代理模式已改为 %s，配置已生成（按 --no-restart 跳过重启）\n", store.ModeLabel(next))
+		return nil
+	}
+	if err := svc.CoreRestart(); err != nil {
+		fmt.Printf("代理模式已改为 %s，配置已重生成，但重启服务失败：%v\n", store.ModeLabel(next), err)
+		return nil
+	}
+	fmt.Printf("代理模式已切换为 %s，配置已重生成并重启\n", store.ModeLabel(next))
+	return nil
+}
+
+// ---------- 多订阅源 ----------
+
+func cmdSubAdd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("用法：opensingbox sub add [名称] <订阅链接>")
+	}
+	link := args[len(args)-1]
+	name := strings.TrimSpace(strings.Join(args[:len(args)-1], " "))
+	if !strings.HasPrefix(link, "http://") && !strings.HasPrefix(link, "https://") {
+		return fmt.Errorf("订阅源要是 http(s) 链接")
+	}
+	s := mustLoad()
+	for _, src := range s.Subs {
+		if src.URL == link {
+			return fmt.Errorf("这条订阅已经在列表里了")
+		}
+	}
+	if name == "" {
+		name = hostOf(link)
+	}
+	src := s.AddSub(name, link)
+	if err := s.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("已添加订阅源：%s（%s）\n", src.Name, src.URL)
+	fmt.Println("接着执行：opensingbox sub merge")
+	return nil
+}
+
+func cmdSubList() error {
+	s := mustLoad()
+	if len(s.Subs) == 0 {
+		fmt.Println("还没有订阅源，用 opensingbox sub add [名称] <链接> 添加")
+		return nil
+	}
+	fmt.Printf("%-12s %-8s %-20s %s\n", "名称", "状态", "节点数 / 更新时间", "链接")
+	for _, src := range s.Subs {
+		state := "启用"
+		if src.Disabled {
+			state = "停用"
+		}
+		note := fmt.Sprintf("%d 个", src.Count)
+		if src.Updated != "" {
+			note += " / " + src.Updated
+		}
+		fmt.Printf("%-12s %-8s %-20s %s\n", src.Name, state, note, src.URL)
+	}
+	fmt.Printf("\n合并后当前节点数：%d\n", len(s.Nodes))
+	return nil
+}
+
+func cmdSubMerge(args []string) error {
+	noRestart := len(args) > 0 && args[0] == "--no-restart"
+	s := mustLoad()
+	groups := make([]sub.NamedNodes, 0, len(s.Subs))
+	now := time.Now().Format("2006-01-02 15:04:05")
+	okCount := 0
+	for i := range s.Subs {
+		src := &s.Subs[i]
+		if src.Disabled || strings.TrimSpace(src.URL) == "" {
+			continue
+		}
+		body, err := panel.FetchSubscriptionForCLI(src.URL, panel.Version)
+		if err != nil {
+			fmt.Printf("[!] %s 拉取失败：%v\n", src.Name, err)
+			continue
+		}
+		res := sub.Parse(body)
+		src.Count = len(res.Nodes)
+		src.Updated = now
+		if len(res.Nodes) == 0 {
+			fmt.Printf("[!] %s 没解析出节点\n", src.Name)
+			continue
+		}
+		okCount++
+		fmt.Printf("==> %s：%d 个节点\n", src.Name, len(res.Nodes))
+		groups = append(groups, sub.NamedNodes{Name: src.Name, Nodes: res.Nodes})
+	}
+	if len(groups) == 0 {
+		return fmt.Errorf("所有订阅源都没拉到节点")
+	}
+	s.Nodes = sub.Merge(groups)
+	s.SubUpdated = now
+	s.Selected = "auto"
+	if err := s.Save(); err != nil {
+		return err
+	}
+	fmt.Printf("合并完成：%d 个源，去重后 %d 个节点\n", okCount, len(s.Nodes))
+	if err := core.WriteConfig(s); err != nil {
+		return err
+	}
+	if err := core.Check(store.ConfigPathFor(s.Core)); err != nil {
+		fmt.Printf("警告：%v\n", err)
+		return nil
+	}
+	if noRestart {
+		fmt.Println("按 --no-restart 跳过重启，配置已生成")
+		return nil
+	}
+	if err := svc.CoreRestart(); err != nil {
+		fmt.Printf("配置已生成，但重启服务失败：%v\n", err)
+		return nil
+	}
+	fmt.Println("内核已重启，合并结果已生效")
+	return nil
+}
+
+func cmdSubURL() error {
+	s := mustLoad()
+	if s.SubToken == "" {
+		s.EnsureSubToken()
+		if err := s.Save(); err != nil {
+			return err
+		}
+	}
+	ip := lanIP()
+	base := fmt.Sprintf("http://%s:%d%s", ip, s.PanelPort, s.SubPath())
+	fmt.Printf("通用订阅（base64）：%s\n", base)
+	fmt.Printf("Clash 订阅        ：%s?target=clash\n", base)
+	fmt.Printf("明文链接          ：%s?target=links\n", base)
+	return nil
+}
+
+// hostOf 取链接的域名，用作订阅源默认名称。
+func hostOf(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return strings.TrimPrefix(u.Host, "www.")
+	}
+	return "订阅"
+}
+
+// lanIP 取本机对外出口地址，用来拼给其它设备用的订阅链接。
+func lanIP() string { return store.LanIP() }
