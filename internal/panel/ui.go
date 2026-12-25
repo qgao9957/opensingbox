@@ -151,6 +151,19 @@ textarea.i{min-height:104px;font-family:ui-monospace,SFMono-Regular,Menlo,monosp
 .btn.primary:hover{filter:brightness(1.06)}
 .btn.ghost{background:#fafbfc}
 .btn.danger{color:var(--err);border-color:#f3d4d4;background:#fdf6f6}
+.seg{display:inline-flex;background:#f4f5f7;border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;color:#4b5563;font-size:13px;padding:5px 12px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.seg button:hover{color:#111827}
+.seg button.on{background:#fff;color:#111827;font-weight:500;box-shadow:0 1px 2px rgba(16,24,40,.12)}
+.seg button:disabled{color:var(--dim2);cursor:not-allowed}
+.src{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
+.src:last-child{border-bottom:0}
+.src .nm{font-weight:500;min-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src .u{color:var(--dim);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,Menlo,monospace}
+.src .c{color:var(--dim);font-size:12px;white-space:nowrap}
+.src.off .nm,.src.off .u{opacity:.45;text-decoration:line-through}
+.feed{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.feed input{flex:1 1 320px;min-width:0;font-family:ui-monospace,Menlo,monospace;font-size:12px}
 .hint{color:var(--dim2);font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
@@ -192,6 +205,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
     <div class="side-foot">
       <div class="kf-title"><b>sing-box / mihomo</b><span>内核</span></div>
       <div class="kf-row"><span>当前内核</span><b id="f-core">-</b></div>
+      <div class="kf-row"><span>代理模式</span><b id="f-mode">-</b></div>
       <div class="kf-row"><span>内核版本</span><b id="f-ver">-</b></div>
       <div class="kf-row"><span>服务管理</span><b id="f-init">-</b></div>
       <div class="kf-row"><span>面板端口</span><b id="f-port">-</b></div>
@@ -244,6 +258,15 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
           <button class="btn" id="core-apply">切换内核</button>
           <span class="hint" id="core-hint">naive 节点只能跑在 mihomo 上</span>
         </div>
+        <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
+          <span class="hint">代理模式</span>
+          <div class="seg" id="mode-seg">
+            <button data-mode="rule">规则代理</button>
+            <button data-mode="global">全局代理</button>
+            <button data-mode="direct">直连</button>
+          </div>
+          <span class="hint" id="mode-hint">规则：国内直连、其余走代理 · 全局：除局域网外全走代理 · 直连：不代理</span>
+        </div>
       </div>
 
       <div class="card">
@@ -284,6 +307,38 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
           <div class="kv"><span>节点数</span><b id="sub-nodes">0</b></div>
         </div>
       </div>
+
+      <div class="card">
+        <h2>订阅源合并 <span class="tag" id="src-count">0 条</span>
+          <span class="right"><button class="btn primary" id="src-merge">全部拉取并合并</button></span></h2>
+        <div id="src-list"></div>
+        <p class="hint" id="src-empty" style="margin:8px 0">还没有订阅源。下面加一条，或者用上面的「拉取并应用」导入（会自动登记成订阅源）。</p>
+        <div class="row" style="margin-top:10px">
+          <input class="i" id="src-name" placeholder="名称（可空，默认用域名）" style="flex:0 1 190px">
+          <input class="i grow" id="src-url" placeholder="https://example.com/api/v1/client/subscribe?token=...">
+          <button class="btn" id="src-add">添加订阅源</button>
+        </div>
+        <p class="hint" style="margin:8px 0 0">合并规则：各源节点加「源名-」前缀，同协议同服务器同端口同凭据的重复节点只留一条。</p>
+      </div>
+
+      <div class="card">
+        <h2>对外订阅地址 <span class="tag">给别的设备用</span></h2>
+        <p class="hint" style="margin:0">把合并后的节点当成一个订阅发布出去，手机 / 电脑 / 电视盒子都能订阅，不需要登录面板。地址里的 IP 取自本机网卡，如果显示的不是局域网地址（如 169.254.*），换成本机实际 IP 即可。</p>
+        <label class="f">通用订阅（base64 链接列表，v2rayN / Shadowrocket 等）</label>
+        <div class="feed">
+          <input class="i" id="feed-plain" readonly>
+          <button class="btn" data-copy="#feed-plain">复制</button>
+        </div>
+        <label class="f">Clash / mihomo 订阅（proxies + 策略组）</label>
+        <div class="feed">
+          <input class="i" id="feed-clash" readonly>
+          <button class="btn" data-copy="#feed-clash">复制</button>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="feed-reset">重置订阅口令</button>
+          <span class="hint">重置后旧地址立即失效，订阅过旧地址的设备要换新地址</span>
+        </div>
+      </div>
     </section>
 
     <!-- 节点 -->
@@ -309,6 +364,11 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
           <div><label class="f">当前内核</label><select class="i" id="set-core">
             <option value="sing-box">sing-box</option>
             <option value="mihomo">mihomo</option>
+          </select></div>
+          <div><label class="f">代理模式</label><select class="i" id="set-mode">
+            <option value="rule">规则代理（国内直连）</option>
+            <option value="global">全局代理（全走代理）</option>
+            <option value="direct">直连（不代理）</option>
           </select></div>
           <div><label class="f">面板端口</label><input class="i" id="set-port" type="number" min="1" max="65535"></div>
           <div><label class="f">直连 DNS</label><input class="i" id="set-dns-direct"></div>
@@ -392,7 +452,7 @@ async function loadStatus(){
   $('#tab-nodes').textContent=s.nodes;
   $('#nav-nodes').textContent=s.nodes;
   $('#nodes-count').textContent=s.nodes;
-  $('#sub-cur').textContent=s.sub_url||'未设置';
+  $('#sub-cur').textContent=s.sub_url||((s.subs||0)>0?('多源合并（'+s.subs+' 个源）'):'未设置');
   $('#sub-time').textContent=s.sub_updated||'-';
   $('#sub-nodes').textContent=s.nodes;
   if(!$('#sub-url').value)$('#sub-url').value=s.sub_url||'';
@@ -412,16 +472,57 @@ async function loadStatus(){
   }else{
     $('#core-hint').textContent='naive 节点只能跑在 mihomo 上';
   }
+  // 代理模式：侧栏 + 概览分段按钮 + 设置页下拉
+  store_mode=s.mode||'rule';
+  $('#f-mode').textContent=s.mode_label||'规则代理';
+  $('#set-mode').value=store_mode;
+  $$('#mode-seg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===store_mode));
   return s;
 }
 
 async function loadSettings(){
   const s=await api('/api/settings');
   $('#set-core').value=s.core||'sing-box';
+  $('#set-mode').value=s.mode||'rule';
   $('#set-port').value=s.panel_port;
   $('#set-dns-direct').value=s.dns.direct;
   $('#set-dns-proxy').value=s.dns.proxy;
   $('#set-tun-addr').value=s.tun.address;
+}
+
+/* ---------- 订阅源与对外订阅 ---------- */
+async function loadSubs(){
+  const d=await api('/api/subs');
+  const list=$('#src-list');list.innerHTML='';
+  (d.sources||[]).forEach(src=>{
+    const row=document.createElement('div');row.className='src'+(src.disabled?' off':'');
+    const nm=document.createElement('span');nm.className='nm';nm.textContent=src.name||'未命名';
+    const u=document.createElement('span');u.className='u';u.textContent=src.url;
+    const c=document.createElement('span');c.className='c';c.textContent=(src.count||0)+' 个节点';
+    const t=document.createElement('button');t.className='btn';t.textContent=src.disabled?'启用':'停用';
+    t.onclick=()=>subsAction({action:'toggle',id:src.id}).then(loadSubs).catch(()=>{});
+    const del=document.createElement('button');del.className='btn danger';del.textContent='删除';
+    del.onclick=()=>{if(confirm('删除订阅源「'+(src.name||'')+'」？已合并的节点不会被删，直到下次合并'))subsAction({action:'del',id:src.id}).then(loadSubs).catch(()=>{})};
+    row.append(nm,u,c,t,del);list.appendChild(row);
+  });
+  $('#src-empty').style.display=(d.sources||[]).length?'none':'block';
+  $('#src-count').textContent=(d.sources||[]).length+' 条';
+  const h=location.hostname;
+  const origin=(h==='localhost'||h==='127.0.0.1'||h==='::1')&&d.lan?d.lan:location.origin;
+  const base=origin+(d.path||'/sub/');
+  $('#feed-plain').value=base;
+  $('#feed-clash').value=base+'?target=clash';
+}
+
+async function subsAction(payload){
+  const r=await api('/api/subs',{method:'POST',body:JSON.stringify(payload)});
+  if(payload.action==='merge'){
+    toast('合并完成，共 '+r.added+' 个节点');
+    if((r.errors||[]).length)setTimeout(()=>toast(r.errors.join('；'),true),1400);
+    if(r.warn)setTimeout(()=>toast(r.warn,true),2600);
+    loadStatus().catch(()=>{});loadNodes().catch(()=>{});
+  }
+  return r;
 }
 
 async function loadNodes(){
@@ -472,7 +573,37 @@ const switchCore=async(next)=>{
   await loadStatus().catch(()=>{});loadNodes().catch(()=>{});
 };
 let store_core='';
+let store_mode='';
 $('#core-apply').onclick=()=>switchCore($('#core-select').value);
+const switchMode=async(next)=>{
+  if(next===store_mode)return toast('已经是'+({rule:'规则代理',global:'全局代理',direct:'直连'})[next]);
+  toast('正在切换到'+({rule:'规则代理',global:'全局代理',direct:'直连'})[next]+'…');
+  const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({mode:next})});
+  if(r.warn)toast(r.warn,true);else toast('代理模式：'+r.mode_label);
+  loadStatus().catch(()=>{});
+};
+$$('#mode-seg button').forEach(b=>b.onclick=()=>switchMode(b.dataset.mode));
+$('#src-add').onclick=async()=>{
+  const url=$('#src-url').value.trim();if(!url)return toast('先填订阅链接',true);
+  await subsAction({action:'add',name:$('#src-name').value.trim(),url});
+  $('#src-url').value='';$('#src-name').value='';
+  toast('已添加订阅源');loadSubs().catch(()=>{});
+};
+$('#src-merge').onclick=async()=>{
+  if(!confirm('会重新拉取全部启用的订阅源并覆盖当前节点，继续？'))return;
+  toast('正在拉取并合并…');
+  await subsAction({action:'merge'});
+  loadSubs().catch(()=>{});
+};
+$('#feed-reset').onclick=async()=>{
+  if(!confirm('重置后旧订阅地址立即失效，继续？'))return;
+  await subsAction({action:'reset_token'});
+  toast('订阅口令已重置');loadSubs().catch(()=>{});
+};
+$$('[data-copy]').forEach(b=>b.onclick=async()=>{
+  const el=$(b.dataset.copy);if(!el||!el.value)return;
+  try{await navigator.clipboard.writeText(el.value);toast('已复制')}catch(e){el.select();toast('请手动复制（浏览器不允许自动复制）',true)}
+});
 $('#sub-fetch').onclick=async()=>{
   const url=$('#sub-url').value.trim();if(!url)return toast('先填订阅链接',true);
   toast('正在拉取订阅…');
@@ -504,12 +635,14 @@ $('#node-apply').onclick=async()=>{
 $('#set-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({
     core:$('#set-core').value,
+    mode:$('#set-mode').value,
     panel_port:parseInt($('#set-port').value,10),
     dns:{direct:$('#set-dns-direct').value.trim(),proxy:$('#set-dns-proxy').value.trim()},
     tun:{address:$('#set-tun-addr').value.trim()}
   })});
   toast('已保存');
   if(r.core_changed)toast('内核已切换到 '+r.core);
+  if(r.mode_changed)toast('代理模式：'+r.mode_label);
   if(r.warn)toast(r.warn,true);
   loadStatus().catch(()=>{});
   if(r.panel_restart){alert('端口已改，面板正在重启，请用新端口重新打开');}
@@ -528,5 +661,6 @@ go((location.hash||'').replace('#/','')||'overview');
 loadStatus().catch(()=>{});
 loadSettings().catch(()=>{});
 loadNodes().catch(()=>{});
+loadSubs().catch(()=>{});
 setInterval(()=>loadStatus().catch(()=>{}),10000);
 </script></body></html>`
