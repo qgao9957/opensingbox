@@ -1,0 +1,39 @@
+name: repo-fix
+
+# 一次性小修：/api/sub 的 added 改成返回本次新增节点数，顺手把所有 Go 文件 gofmt 一遍。
+# 跑完会自动删掉本文件。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/repo-fix.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: fix and verify
+        run: |
+          set -eu
+          sed -i 's/"added": len(s\.Nodes)/"added": len(res.Nodes)/' internal/panel/server.go
+          grep -q 'len(res.Nodes)' internal/panel/server.go
+          go fmt ./...
+          go build ./...
+          go vet ./...
+          go test ./...
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then echo 'nothing to change'; exit 0; fi
+          git commit -m 'fix(panel): /api/sub 返回本次新增节点数，顺手 gofmt'
+          git push
+          git rm -q .github/workflows/repo-fix.yml
+          git commit -m 'chore: 移除临时修复 workflow'
+          git push
