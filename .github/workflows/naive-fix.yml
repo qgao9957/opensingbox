@@ -1,0 +1,117 @@
+name: naive-fix
+
+# 一次性修正：naive 能力改成按 cronet 探测定，文案与接口字段同步。跑完自删。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/naive-fix.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: apply
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import io, sys, os
+          T = chr(9); N = chr(10); ROOT = '.'
+
+          def patch(path, pairs):
+              full = os.path.join(ROOT, path)
+              s = io.open(full, encoding='utf-8').read()
+              for i, (old, new) in enumerate(pairs):
+                  c = s.count(old)
+                  if c != 1:
+                      print('!! %s #%d hit %d: %r' % (path, i, c, old[:60]))
+                      sys.exit(1)
+                  s = s.replace(old, new)
+              io.open(full, 'w', encoding='utf-8').write(s)
+              print('patched', path)
+
+          patch('internal/core/config.go', [
+              ('// naive 节点会被跳过：sing-box 官方发行版缺 libcronet，写进去内核直接起不来。',
+               '// naive 节点只在当前 sing-box 真能跑时写进去（NaiveSupported）：官方 Linux 包缺 cronet 库，写进去是内核 FATAL 退出。'),
+              ('if n.Tag == "" || n.Outbound == nil || n.NeedsMihomo() {',
+               'if n.Tag == "" || n.Outbound == nil || (n.NeedsMihomo() && !NaiveSupported()) {'),
+          ])
+
+          patch('internal/core/mihomo.go', [
+              ('// 存在的意义是 mihomo 有完整出站实现——尤其是 naive，',
+               '// 存在的意义：策略组与规则写法不同；另外 naive 在 mihomo 是原生实现，不依赖 cronet。'),
+              ('// sing-box 官方发行版缺 libcronet，走不通。',
+               '// （sing-box 从 1.13 起也有 naive 出站，但运行时要有 cronet 动态库，见 cronet.go）'),
+          ])
+
+          patch('internal/store/store.go', [
+              ('// NeedsMihomo 表示这个节点只有 mihomo 内核能用：',
+               '// NeedsMihomo 标记「naive 这类节点」：mihomo 原生支持，sing-box 需 cronet 库才能跑。'),
+              ('// sing-box 官方发行版没有 naive 出站所需的 libcronet，写进配置会让内核直接起不来。',
+               '// 真正放不放行由 core.NaiveSupported() 探测当前二进制决定，这里只标类型。'),
+          ])
+
+          patch('internal/panel/server.go', [
+              (T + T + '"nodes_mihomo": mihomoOnly,',
+               T + T + '"nodes_mihomo": mihomoOnly,' + N +
+               T + T + '// 当前 bin/sing-box 是否带得动 naive（需 cronet 库）。false 时 sing-box 下 naive 节点会被跳过。' + N +
+               T + T + '"naive_singbox": core.NaiveSupported(),'),
+              ('"usable":   !(n.NeedsMihomo() && kind != store.CoreMihomo),',
+               '"usable":   !n.NeedsMihomo() || kind == store.CoreMihomo || core.NaiveSupported(),'),
+              ('"requires"] = store.CoreMihomo',
+               '"requires"] = "naive"'),
+          ])
+
+          patch('internal/panel/ui.go', [
+              ('<span class="hint" id="core-hint">naive 节点只能跑在 mihomo 上</span>',
+               '<span class="hint" id="core-hint">naive 节点：mihomo 原生支持；sing-box 需要 cronet 库</span>'),
+              ('标「需 mihomo」的节点要先切到 mihomo 内核。',
+               '标「需 cronet」的是 naive 节点：mihomo 内核直接能用，sing-box 要换成带 cronet 库的构建。'),
+              ("  if(s.nodes_mihomo>0&&s.core!=='mihomo'){" + N +
+               "    $('#core-hint').textContent='有 '+s.nodes_mihomo+' 个 naive 节点只有 mihomo 能用，当前被跳过';" + N +
+               "  }else{" + N +
+               "    $('#core-hint').textContent='naive 节点只能跑在 mihomo 上';" + N + "  }",
+               "  if(s.core!=='mihomo'&&!s.naive_singbox){" + N +
+               "    $('#core-hint').textContent=s.nodes_mihomo>0?'有 '+s.nodes_mihomo+' 个 naive 节点当前内核跑不了：切 mihomo 内核，或换成带 cronet 的 sing-box':'当前 sing-box 缺 cronet 库，naive 节点会被跳过；切 mihomo 即可用';" + N +
+               "  }else if(s.core!=='mihomo'&&s.naive_singbox){" + N +
+               "    $('#core-hint').textContent='当前 sing-box 支持 naive（cronet 可用）';" + N +
+               "  }else{" + N +
+               "    $('#core-hint').textContent='naive 节点：mihomo 原生支持；sing-box 需要 cronet 库';" + N + "  }"),
+              ("o.textContent=n.tag+(n.usable===false?'（需 mihomo）':'')",
+               "o.textContent=n.tag+(n.usable===false?'（需 mihomo/cronet）':'')"),
+              ("w.textContent='需 mihomo'",
+               "w.textContent='需 mihomo 或 cronet'"),
+          ])
+
+          patch('cmd/opensingbox/main.go', [
+              ('（其中 %d 个只有 mihomo 能用）',
+               '（其中 %d 个 naive：mihomo 原生支持，sing-box 需 cronet）'),
+              ('提示：其中 %d 个 naive 节点只有 mihomo 内核能用，当前 sing-box 内核会跳过它们',
+               '提示：当前 sing-box 缺 cronet 库，%d 个 naive 节点会被跳过'),
+              ('fmt.Println("      需要的话执行：opensingbox core use mihomo")',
+               'fmt.Println("      要立刻用它们：opensingbox core use mihomo（mihomo 的 naive 是原生实现）")'),
+              ('if store.NormalizeCore(s.Core) == store.CoreSingBox {',
+               'if store.NormalizeCore(s.Core) == store.CoreSingBox && !core.NaiveSupported() {'),
+          ])
+
+          print('all ok')
+          PY
+          go fmt ./... >/dev/null
+          go build ./...
+          go vet ./...
+          go test ./...
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'fix(core): naive 能力改按 cronet 探测决定，接口与文案同步更正'
+          git push
+          git rm -q .github/workflows/naive-fix.yml
+          git commit -m 'chore: 移除临时修复 workflow'
+          git push
