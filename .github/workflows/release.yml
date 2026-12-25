@@ -85,8 +85,10 @@ jobs:
             curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
             ```
 
-            组件来源：`sing-box`（SagerNet）与 `zashboard`（Zephyruso）取自各自官方发行版，
-            本仓库只发行自研面板 `opensingbox`。
+            内核可选：装完默认 sing-box，也可在面板里切到 mihomo（naive 协议只有 mihomo 能跑）。
+
+            组件来源：`sing-box`（SagerNet）、`mihomo`（MetaCubeX）与 `zashboard`（Zephyruso）
+            取自各自官方发行版，本仓库只发行自研面板 `opensingbox`。
           files: dist/*
           fail_on_unmatched_files: true
 
