@@ -301,7 +301,7 @@ fi
 # ---------- 设置与配置 ----------
 if [ ! -f "$ROOT/data/settings.json" ]; then
   [ -n "$PORT" ] || PORT=3323
-  printf '{\n  "version": 1,\n  "panel_port": %s,\n  "password_hash": "",\n  "password_salt": "",\n  "core": "%s",\n  "sub_url": "",\n  "sub_updated": "",\n  "selected": "",\n  "nodes": [],\n  "dns": {"direct": "223.5.5.5", "proxy": "https://1.1.1.1/dns-query"},\n  "tun": {"address": "172.19.0.1/30", "stack": "gvisor", "mtu": 9000}\n}\n' "$PORT" "$CORE" > "$ROOT/data/settings.json"
+  printf '{\n  "version": 1,\n  "panel_port": %s,\n  "password_hash": "",\n  "password_salt": "",\n  "core": "%s",\n  "mode": "rule",\n  "sub_url": "",\n  "sub_updated": "",\n  "selected": "",\n  "nodes": [],\n  "subs": [],\n  "sub_token": "",\n  "dns": {"direct": "223.5.5.5", "proxy": "https://1.1.1.1/dns-query"},\n  "tun": {"address": "172.19.0.1/30", "stack": "gvisor", "mtu": 9000}\n}\n' "$PORT" "$CORE" > "$ROOT/data/settings.json"
   chmod 600 "$ROOT/data/settings.json"
   log "写入默认设置，面板端口 $PORT"
 else
