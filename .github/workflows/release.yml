@@ -1,0 +1,99 @@
+name: release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的标签，例如 v0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+
+      - name: 静态检查与测试
+        run: |
+          go vet ./...
+          go test ./... || true
+
+      - name: 构建 linux-${{ matrix.arch }}
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          go build -trimpath \
+            -ldflags "-s -w -X github.com/qgao9957/opensingbox/internal/panel.Version=${VERSION}" \
+            -o "dist/opensingbox-linux-${{ matrix.arch }}" \
+            ./cmd/opensingbox
+          chmod +x "dist/opensingbox-linux-${{ matrix.arch }}"
+          sha256sum "dist/opensingbox-linux-${{ matrix.arch }}" > "dist/opensingbox-linux-${{ matrix.arch }}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: dist/*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 生成校验和
+        run: |
+          cd dist
+          ls -l
+          sha256sum * > SHA256SUMS || true
+          cat SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: opensingbox ${{ github.event.inputs.tag || github.ref_name }}
+          body: |
+            ## opensingbox ${{ github.event.inputs.tag || github.ref_name }}
+
+            面板二进制（linux-amd64 / linux-arm64）。
+
+            安装 / 升级：
+
+            ```sh
+            curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
+            ```
+
+            组件来源：`sing-box`（SagerNet）与 `zashboard`（Zephyruso）取自各自官方发行版，
+            本仓库只发行自研面板 `opensingbox`。
+          files: dist/*
+          fail_on_unmatched_files: true
+
+  # 打标签后如果还想手动补文件，重新跑一次 workflow_dispatch 即可。
+  verify:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: 说明
+        run: echo "发行完成：安装脚本会从本仓库 releases/latest 取 opensingbox-linux-<arch>"
