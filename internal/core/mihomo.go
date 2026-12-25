@@ -41,9 +41,17 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		kv("dns-hijack", []any{"any:53"}),
 	}
 
-	dnsPolicy := omap{
-		kv("geosite:cn", []any{dnsDirect}),
+	lists := s.Lists.Clean()
+
+	dnsPolicy := omap{}
+	// 名单里的域名用对应 DNS 解析，排在 geosite:cn 之前，避免国内 DNS 先命中。
+	if len(lists.DirectDomains) > 0 {
+		dnsPolicy = append(dnsPolicy, kv(domainPolicyKey(lists.DirectDomains), []any{dnsDirect}))
 	}
+	if len(lists.ProxyDomains) > 0 {
+		dnsPolicy = append(dnsPolicy, kv(domainPolicyKey(lists.ProxyDomains), []any{dnsProxy}))
+	}
+	dnsPolicy = append(dnsPolicy, kv("geosite:cn", []any{dnsDirect}))
 	for _, suf := range []string{"+.lan", "+.local", "+.home.arpa", "+.arpa", "+.internal"} {
 		dnsPolicy = append(dnsPolicy, kv(suf, []any{dnsDirect}))
 	}
@@ -85,14 +93,34 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		root = append(root, kv("proxies", []any{}))
 	}
 
-	rules := []any{
+	// 名单优先于模式默认：直连模式不代理，名单也就不必再生效。
+	forceProxy := "DIRECT"
+	if len(names) > 0 {
+		forceProxy = "proxy"
+	}
+	rules := []any{}
+	if store.NormalizeMode(s.Mode) != store.ModeDirect && !lists.Empty() {
+		for _, d := range lists.DirectDomains {
+			rules = append(rules, "DOMAIN-SUFFIX,"+d+",DIRECT")
+		}
+		for _, d := range lists.ProxyDomains {
+			rules = append(rules, "DOMAIN-SUFFIX,"+d+","+forceProxy)
+		}
+		for _, c := range lists.DirectCIDRs {
+			rules = append(rules, "IP-CIDR,"+c+",DIRECT,no-resolve")
+		}
+		for _, c := range lists.ProxyCIDRs {
+			rules = append(rules, "IP-CIDR,"+c+","+forceProxy+",no-resolve")
+		}
+	}
+	rules = append(rules,
 		"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
 		"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
 		"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
 		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
 		"IP-CIDR,100.64.0.0/10,DIRECT,no-resolve",
 		"IP-CIDR6,fe80::/10,DIRECT,no-resolve",
-	}
+	)
 	for _, suf := range []string{"lan", "local", "localdomain", "home.arpa", "arpa", "internal"} {
 		rules = append(rules, "DOMAIN-SUFFIX,"+suf+",DIRECT")
 	}
@@ -145,6 +173,15 @@ func mihomoProxies(s *store.Settings) ([]any, []string, []string) {
 }
 
 // proxyGroups 生成两个策略组：proxy 手动选择（第一个成员即默认出口）、auto 自动优选。
+// domainPolicyKey 把域名列表拼成 mihomo nameserver-policy 的 key：+.example.com 表示含子域。
+func domainPolicyKey(list []string) string {
+	keys := make([]string, 0, len(list))
+	for _, d := range list {
+		keys = append(keys, "+."+d)
+	}
+	return strings.Join(keys, ",")
+}
+
 func proxyGroups(names []string, selected string) []any {
 	members := make([]any, 0, len(names)+1)
 	picked := ""

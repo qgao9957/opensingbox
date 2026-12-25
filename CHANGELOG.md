@@ -2,6 +2,20 @@
 
 ## 未发布
 
+**黑白名单（强制代理 / 强制直连）**
+
+- `settings.json` 新增 `lists`：`direct_domains`（强制直连域名）、`proxy_domains`（强制代理域名）、
+  `direct_cidrs`（强制直连 IP）、`proxy_cidrs`（强制代理 IP）。域名自动去 `*.`、前导点、统一小写并按后缀匹配子域；
+  IP 统一成 CIDR（单地址按 /32 或 /128）。
+- 规则顺序两个内核保持一致：强制直连域名 → 强制代理域名 → 强制直连 IP → 强制代理 IP → 私网直连 →
+  国内直连（规则模式）→ 模式默认落点，因此名单永远压过 `geosite-cn` 这类宽泛规则。
+- sing-box 侧写进 `route.rules`（`domain_suffix` / `ip_cidr`），同时把名单域名加进 `dns.rules`：
+  直连域名走 `dns-direct`、代理域名走 `dns-proxy`；mihomo 侧写进 `rules`（`DOMAIN-SUFFIX` / `IP-CIDR,...,no-resolve`）
+  与 `dns.nameserver-policy`（`+.example.com`）。
+- 代理模式为 `direct` 时名单不生效（整体不代理）；`rule` / `global` 下都生效。
+- 面板「设置 → 黑白名单」四张表可直接编辑，保存后重渲染配置并重启内核；新增 `opensingbox lists`
+  查看，`opensingbox lists set <proxy-dom|direct-dom|proxy-cidr|direct-cidr> 值...` 修改，`/api/settings` 读写 `lists`。
+
 **naive 支持的准确性**
 
 - 更正并细化 naive 支持判定：mihomo 是纯 Go 原生实现（`metacubex/naiveproxy-go`），但 naive 出站是 **1.19.36**
@@ -9,7 +23,7 @@
   因此新增 `MihomoNaiveSupported()`：读 `mihomo -v` 的版本号，低于 1.19.36 就跳过 naive 节点。
   这里不能用 `mihomo -t` 判断——旧版对 naive 配置也会返回 `test is successful`。
 - sing-box 侧沿用 `NaiveSupported()`（试跑最小 naive 配置的 `check`）：官方 Linux 包编了 `with_naive_outbound`
-  但缺 libcronet，`check` 直接 FATAL，所以只能探。
+  但运行时按 `$ORIGIN` 找 `libcronet.so`，缺这个库 `check` 直接 FATAL，所以只能探。
 - `/api/status` 新增 `naive_mihomo`（当前 mihomo 是否 ≥1.19.36），与 `naive_singbox` 并列；
   `/api/nodes` 的 `usable` 改为按当前内核判断（mihomo 看版本、sing-box 看 cronet），`requires` 仍为 `naive`。
 - 面板与命令行文案改成按内核分别提示（升级 mihomo / 换带 cronet 的 sing-box），不再笼统说「mihomo 原生支持」。
@@ -62,7 +76,8 @@
 - 订阅解析新增 `naive://` / `naive+https://` / `naive+quic://`，支持 `user:pass@host:port`、`sni`、`insecure`。
 - naive 在 mihomo 侧是原生实现，直接能跑；sing-box 从 1.13.0 起也有 naive 出站
   （编译标签 `with_naive_outbound`），但运行时依赖 Chromium 的 cronet 动态库，
-  官方 Linux 发行包缺库，`sing-box check` 会 `cronet: library not found` 后 FATAL。
+  官方 Linux 包虽然自带 `libcronet.so`，但必须与二进制同目录才被加载，否则 `sing-box check` 会
+  `cronet: library not found` 后 FATAL。安装脚本已改成把 so 一起装进 `bin/`。
 - 新增 `internal/core/cronet.go`：用当前 `bin/sing-box` 试跑一份最小 naive 配置来判定能力，
   结果按二进制大小 + 修改时间缓存。探测通过才把 naive 节点写进 sing-box 配置，否则跳过并提示；
   mihomo 渲染始终保留。换成带 cronet 的 sing-box 后会自动生效，不用改代码。

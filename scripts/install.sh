@@ -205,6 +205,18 @@ chmod 755 "$TMP/sing-box"
 "$TMP/sing-box" version >/dev/null 2>&1 || die "sing-box 跑不起来，架构可能不匹配"
 install -m 755 "$TMP/sing-box" "$ROOT/bin/sing-box"
 
+# 官方 Linux 包把 naive 出站要用的 libcronet.so 单独放在包里，sing-box 只从可执行文件所在目录加载它。
+# 只拷二进制的话 naive 节点会让内核 FATAL（cronet: library not found），所以有就一起装到 bin/。
+CRONET_SO=""
+if [ -z "$SINGBOX_FILE" ]; then
+  CRONET_SO="$(find "$TMP" -maxdepth 2 -type f -name 'libcronet.so*' | head -1)"
+fi
+if [ -n "$CRONET_SO" ]; then
+  install -m 644 "$CRONET_SO" "$ROOT/bin/libcronet.so" && log "已安装 libcronet.so（sing-box 的 naive 出站需要它）"
+else
+  warn "安装包里没有 libcronet.so：sing-box 下 naive 节点会被跳过（不影响其它协议）"
+fi
+
 # ---------- mihomo（可选内核） ----------
 if [ -n "$MIHOMO_FILE" ]; then
   [ -f "$MIHOMO_FILE" ] || die "找不到 $MIHOMO_FILE"

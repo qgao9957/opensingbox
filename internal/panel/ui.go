@@ -381,6 +381,26 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         </div>
       </div>
       <div class="card">
+        <h2>黑白名单 <span class="tag" id="lists-count">0 条</span></h2>
+        <p class="hint" style="margin:0 0 4px">按域名或 IP 强制走代理 / 强制直连，优先级高于代理模式（直连模式下全部直连，名单不生效）。
+          局域网段（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10）已经内置直连，不用再写。</p>
+        <div class="grid">
+          <div><label class="f">强制走代理的域名</label>
+            <textarea class="i" id="list-proxy-dom" rows="5" placeholder="google.com&#10;*.openai.com&#10;github.com"></textarea></div>
+          <div><label class="f">强制直连的域名</label>
+            <textarea class="i" id="list-direct-dom" rows="5" placeholder="taobao.com&#10;bilibili.com&#10;company.internal"></textarea></div>
+          <div><label class="f">强制走代理的 IP / 网段</label>
+            <textarea class="i" id="list-proxy-cidr" rows="4" placeholder="8.8.8.8&#10;1.1.1.0/24"></textarea></div>
+          <div><label class="f">强制直连的 IP / 网段</label>
+            <textarea class="i" id="list-direct-cidr" rows="4" placeholder="192.168.31.0/24&#10;203.0.113.9"></textarea></div>
+        </div>
+        <p class="hint" style="margin:8px 0 0">每行一条。域名写成 <code>example.com</code> 会连子域名一起匹配（等于 *.example.com），IP 可以写单个地址或 CIDR。</p>
+        <div class="row" style="margin-top:10px">
+          <button class="btn primary" id="lists-save">保存名单并生效</button>
+          <span class="hint">保存后重新生成配置并重启内核</span>
+        </div>
+      </div>
+      <div class="card">
         <h2>面板密码</h2>
         <div class="row">
           <input class="i grow" id="set-pass" type="password" autocomplete="new-password" placeholder="至少 6 位">
@@ -494,6 +514,14 @@ async function loadSettings(){
   $('#set-dns-direct').value=s.dns.direct;
   $('#set-dns-proxy').value=s.dns.proxy;
   $('#set-tun-addr').value=s.tun.address;
+  const L=s.lists||{};
+  $('#list-proxy-dom').value=(L.proxy_domains||[]).join('\n');
+  $('#list-direct-dom').value=(L.direct_domains||[]).join('\n');
+  $('#list-proxy-cidr').value=(L.proxy_cidrs||[]).join('\n');
+  $('#list-direct-cidr').value=(L.direct_cidrs||[]).join('\n');
+  const n=(L.proxy_domains||[]).length+(L.direct_domains||[]).length
+    +(L.proxy_cidrs||[]).length+(L.direct_cidrs||[]).length;
+  $('#lists-count').textContent=n+' 条';
 }
 
 /* ---------- 订阅源与对外订阅 ---------- */
@@ -637,6 +665,20 @@ $('#node-apply').onclick=async()=>{
   const r=await api('/api/nodes/select',{method:'POST',body:JSON.stringify({tag})});
   toast('已切换到 '+tag+(r.live?'（热切换）':'（已重启内核）'));
   loadNodes().catch(()=>{});loadStatus().catch(()=>{});
+};
+const linesOf=id=>$(id).value.split('\n').map(x=>x.trim()).filter(Boolean);
+$('#lists-save').onclick=async()=>{
+  const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({
+    lists:{
+      proxy_domains:linesOf('#list-proxy-dom'),
+      direct_domains:linesOf('#list-direct-dom'),
+      proxy_cidrs:linesOf('#list-proxy-cidr'),
+      direct_cidrs:linesOf('#list-direct-cidr')
+    }
+  })});
+  toast('名单已保存并生效');
+  if(r.warn)toast(r.warn,true);
+  loadSettings().catch(()=>{});loadStatus().catch(()=>{});
 };
 $('#set-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({

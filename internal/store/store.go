@@ -171,6 +171,78 @@ func (n Node) NeedsMihomo() bool {
 	return strings.EqualFold(n.Type, "naive")
 }
 
+// Lists 是黑白名单：按域名或 IP 强制走代理、强制直连。
+// 私网直连（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10）是内置行为，不在这里重复。
+type Lists struct {
+	DirectDomains []string `json:"direct_domains"` // 强制直连的域名（含子域名）
+	ProxyDomains  []string `json:"proxy_domains"`  // 强制走代理的域名（含子域名）
+	DirectCIDRs   []string `json:"direct_cidrs"`   // 强制直连的 IP / CIDR
+	ProxyCIDRs    []string `json:"proxy_cidrs"`    // 强制走代理的 IP / CIDR
+}
+
+// Clean 把名单洗成可用形式：域名统一小写、去掉 *. 与前导点，IP 统一成 CIDR，去重保序。
+func (l Lists) Clean() Lists {
+	return Lists{
+		DirectDomains: cleanDomains(l.DirectDomains),
+		ProxyDomains:  cleanDomains(l.ProxyDomains),
+		DirectCIDRs:   cleanCIDRs(l.DirectCIDRs),
+		ProxyCIDRs:    cleanCIDRs(l.ProxyCIDRs),
+	}
+}
+
+// Empty 报告四张表是不是都空。
+func (l Lists) Empty() bool {
+	return len(l.DirectDomains) == 0 && len(l.ProxyDomains) == 0 &&
+		len(l.DirectCIDRs) == 0 && len(l.ProxyCIDRs) == 0
+}
+
+func cleanDomains(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		d := strings.ToLower(strings.TrimSpace(v))
+		d = strings.TrimPrefix(d, "*.")
+		d = strings.TrimPrefix(d, ".")
+		d = strings.TrimSuffix(d, ".")
+		// 域名条目里混进 IP 或带路径的，一律忽略：IP 请写到 IP 那两张表
+		if d == "" || strings.ContainsAny(d, " \t/#") || net.ParseIP(d) != nil {
+			continue
+		}
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func cleanCIDRs(in []string) []string {
+	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, v := range in {
+		c := strings.TrimSpace(v)
+		if c == "" {
+			continue
+		}
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			c = n.String()
+		} else if ip := net.ParseIP(c); ip != nil {
+			bits := 32
+			if ip.To4() == nil {
+				bits = 128
+			}
+			c = fmt.Sprintf("%s/%d", ip.String(), bits)
+		} else {
+			continue
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // SubSource 是一条被合并的订阅源。
 // 用 Disabled 而不是 Enabled，是为了让老设置文件里缺这个字段时默认是“启用”。
 type SubSource struct {
@@ -198,6 +270,7 @@ type Settings struct {
 	Nodes        []Node      `json:"nodes"`
 	DNS          DNS         `json:"dns"`
 	TUN          TUN         `json:"tun"`
+	Lists        Lists       `json:"lists"`
 }
 
 // Default 返回一份可以立即运行的默认设置。

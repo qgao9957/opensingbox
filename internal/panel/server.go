@@ -254,6 +254,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"tun":        s.TUN,
 			"core":       store.NormalizeCore(s.Core),
 			"mode":       store.NormalizeMode(s.Mode),
+			"lists":      s.Lists.Clean(),
 		})
 		return
 	}
@@ -262,12 +263,13 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		PanelPort *int       `json:"panel_port"`
-		SubURL    *string    `json:"sub_url"`
-		DNS       *store.DNS `json:"dns"`
-		TUN       *store.TUN `json:"tun"`
-		Core      *string    `json:"core"`
-		Mode      *string    `json:"mode"`
+		PanelPort *int         `json:"panel_port"`
+		SubURL    *string      `json:"sub_url"`
+		DNS       *store.DNS   `json:"dns"`
+		TUN       *store.TUN   `json:"tun"`
+		Core      *string      `json:"core"`
+		Mode      *string      `json:"mode"`
+		Lists     *store.Lists `json:"lists"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
@@ -301,6 +303,9 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		s.PanelPort = *req.PanelPort
 		portChanged = true
+	}
+	if req.Lists != nil {
+		s.Lists = req.Lists.Clean()
 	}
 	if req.SubURL != nil {
 		s.SubURL = strings.TrimSpace(*req.SubURL)

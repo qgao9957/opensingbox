@@ -49,6 +49,8 @@ func main() {
 		err = cmdCore(rest)
 	case "mode":
 		err = cmdMode(rest)
+	case "lists", "list":
+		err = cmdLists(rest)
 	case "logs":
 		err = cmdLogs(rest)
 	case "update":
@@ -78,6 +80,7 @@ func usage() {
   password <新密码>     重设面板密码（忘记密码时用）
   config [render|show]  重新生成配置 / 查看当前配置
   mode [rule|global|direct]   查看或切换代理模式（规则 / 全局 / 直连）
+  lists [set <表> 值...]      查看黑白名单；set 可改（proxy-dom / direct-dom / proxy-cidr / direct-cidr）
   sub <链接|文件|-->    导入单条订阅（- 表示从标准输入读取）
   sub add [名称] <链接> 添加一条订阅源（用于多源合并）
   sub list              列出订阅源
@@ -519,6 +522,84 @@ func or(v, def string) string {
 }
 
 // cmdMode 查看或切换代理模式：规则 / 全局 / 直连。
+// cmdLists 查看或修改黑白名单；改完立即重渲染配置并重启内核。
+func cmdLists(args []string) error {
+	s := mustLoad()
+	lists := s.Lists.Clean()
+
+	if len(args) == 0 || args[0] != "set" {
+		printList := func(name string, v []string) {
+			if len(v) == 0 {
+				fmt.Printf("%-10s（空）\n", name)
+				return
+			}
+			fmt.Printf("%-10s%v\n", name, v)
+		}
+		fmt.Println("黑白名单（强制走代理 / 强制直连，优先级高于代理模式）")
+		printList("代理域名", lists.ProxyDomains)
+		printList("直连域名", lists.DirectDomains)
+		printList("代理 IP", lists.ProxyCIDRs)
+		printList("直连 IP", lists.DirectCIDRs)
+		fmt.Println("局域网段（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10）内置直连，不用写进来")
+		return nil
+	}
+
+	noRestart := false
+	vals := make([]string, 0, len(args))
+	for _, a := range args[1:] {
+		if a == "--no-restart" {
+			noRestart = true
+			continue
+		}
+		vals = append(vals, a)
+	}
+	if len(vals) == 0 {
+		return fmt.Errorf("用法：opensingbox lists set <proxy-dom|direct-dom|proxy-cidr|direct-cidr> 值...（不给值等于清空）")
+	}
+	table, items := vals[0], vals[1:]
+	// 支持逗号分隔一次写多条
+	flat := make([]string, 0, len(items))
+	for _, it := range items {
+		for _, part := range strings.Split(it, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				flat = append(flat, p)
+			}
+		}
+	}
+	switch table {
+	case "proxy-dom", "proxy-domain", "proxydom":
+		s.Lists.ProxyDomains = flat
+	case "direct-dom", "direct-domain", "directdom":
+		s.Lists.DirectDomains = flat
+	case "proxy-cidr", "proxy-ip", "proxyip":
+		s.Lists.ProxyCIDRs = flat
+	case "direct-cidr", "direct-ip", "directip":
+		s.Lists.DirectCIDRs = flat
+	default:
+		return fmt.Errorf("未知的表名：%s（可用 proxy-dom / direct-dom / proxy-cidr / direct-cidr）", table)
+	}
+	s.Lists = s.Lists.Clean()
+	if err := s.Save(); err != nil {
+		return err
+	}
+	if err := core.WriteConfig(s); err != nil {
+		return err
+	}
+	if err := core.Check(store.ConfigPathFor(s.Core)); err != nil {
+		return err
+	}
+	if noRestart {
+		fmt.Println("名单已保存，配置已重新生成（按 --no-restart 跳过重启）")
+		return nil
+	}
+	if err := svc.CoreRestart(); err != nil {
+		fmt.Printf("名单已保存，配置已重生成，但重启服务失败：%v\n", err)
+		return nil
+	}
+	fmt.Println("名单已保存并生效")
+	return nil
+}
+
 func cmdMode(args []string) error {
 	noRestart := false
 	if len(args) > 1 && args[1] == "--no-restart" {

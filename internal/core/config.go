@@ -96,7 +96,17 @@ func Build(s *store.Settings) (map[string]any, error) {
 		dnsProxy = "https://1.1.1.1/dns-query"
 	}
 
-	dnsRules := make([]any, 0, 2)
+	lists := s.Lists.Clean()
+
+	dnsRules := make([]any, 0, 4)
+	// 名单里的域名先用对应 DNS 解析，别让 fake-ip/国内 DNS 把判断带偏；
+	// 强制直连域名排在 geosite-cn 之前，保证它的解析也走直连 DNS。
+	if len(lists.DirectDomains) > 0 {
+		dnsRules = append(dnsRules, map[string]any{"domain_suffix": lists.DirectDomains, "server": "dns-direct"})
+	}
+	if len(lists.ProxyDomains) > 0 {
+		dnsRules = append(dnsRules, map[string]any{"domain_suffix": lists.ProxyDomains, "server": "dns-proxy"})
+	}
 	if mode == store.ModeRule {
 		dnsRules = append(dnsRules, map[string]any{"rule_set": []string{"geosite-cn"}, "server": "dns-direct"})
 	}
@@ -113,8 +123,25 @@ func Build(s *store.Settings) (map[string]any, error) {
 	routeRules := []any{
 		map[string]any{"action": "sniff"},
 		map[string]any{"protocol": "dns", "action": "hijack-dns"},
-		map[string]any{"ip_is_private": true, "outbound": "direct"},
 	}
+	// 名单优先于模式默认：直连模式不代理，名单也就不必再生效。
+	if mode != store.ModeDirect && !lists.Empty() {
+		// final 已经按「过滤后还剩几个可用节点」算过，没节点时是 direct。
+		forceProxy := final
+		if len(lists.DirectDomains) > 0 {
+			routeRules = append(routeRules, map[string]any{"domain_suffix": lists.DirectDomains, "outbound": "direct"})
+		}
+		if len(lists.ProxyDomains) > 0 {
+			routeRules = append(routeRules, map[string]any{"domain_suffix": lists.ProxyDomains, "outbound": forceProxy})
+		}
+		if len(lists.DirectCIDRs) > 0 {
+			routeRules = append(routeRules, map[string]any{"ip_cidr": lists.DirectCIDRs, "outbound": "direct"})
+		}
+		if len(lists.ProxyCIDRs) > 0 {
+			routeRules = append(routeRules, map[string]any{"ip_cidr": lists.ProxyCIDRs, "outbound": forceProxy})
+		}
+	}
+	routeRules = append(routeRules, map[string]any{"ip_is_private": true, "outbound": "direct"})
 	if mode == store.ModeRule {
 		routeRules = append(routeRules,
 			map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": "direct"},

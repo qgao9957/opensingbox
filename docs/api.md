@@ -17,8 +17,25 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（naive 类节点数）、`naive_singbox`（当前 sing-box 能否跑 naive，即 cronet 是否可用）、`naive_mihomo`（当前 mihomo 是否 ≥1.19.36，naive 出站从该版本加入）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
-| GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN |
-| PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
+| GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN，以及黑白名单 `lists` |
+| PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN / `lists`；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
+
+`lists` 是黑白名单，四个字符串数组（传进来会统一清洗：域名去 `*.`/前导点/转小写并按后缀匹配子域，
+IP 统一成 CIDR，重复项去掉，域名表里写 IP 会被忽略）：
+
+```json
+{
+  "lists": {
+    "proxy_domains": ["google.com", "openai.com"],
+    "direct_domains": ["taobao.com", "company.internal"],
+    "proxy_cidrs": ["8.8.8.8", "1.1.1.0/24"],
+    "direct_cidrs": ["203.0.113.0/24", "192.168.31.7"]
+  }
+}
+```
+
+规则顺序（两个内核相同）：强制直连域名 → 强制代理域名 → 强制直连 IP → 强制代理 IP → 私网直连 →
+国内直连（规则模式）→ 模式默认落点；代理模式为 `direct` 时名单不生效。改完 `lists` 同样会重渲染、校验、重启内核。
 
 ## 订阅与节点
 
@@ -57,7 +74,8 @@ naive 节点（`naive` / `naive+https` / `naive+quic`）按内核分别判定：
 
 - mihomo：1.19.36 起原生支持（纯 Go，不依赖 cronet）；1.19.35 及更早没有该出站，配置含 naive 会
   `fatal: unsupport proxy type: naive`。面板读 `mihomo -v` 判版本，结果放在 `/api/status` 的 `naive_mihomo`。
-- sing-box：1.13.0 起有 naive 出站（`with_naive_outbound`），但依赖 cronet 动态库，官方 Linux 包缺库会 FATAL。
+- sing-box：1.13.0 起有 naive 出站（`with_naive_outbound`），运行时要在二进制同目录找到 `libcronet.so`；
+  缺这个库会 `cronet: library not found` 后 FATAL。安装脚本会把它和二进制一起装进 `bin/`。
   面板拿当前 `bin/sing-box` 试跑一份最小 naive 配置判定，结果放在 `naive_singbox`。
 
 对应内核的字段为 `false` 时，该内核渲染会跳过 naive 节点，`/api/nodes` 里它们 `usable=false`、`requires="naive"`；

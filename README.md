@@ -25,12 +25,13 @@
 
 - **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
 - **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
-- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），只是要调 Chromium 的 cronet 动态库，官方 Linux 包缺库、加载即 FATAL。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
+- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），但它要加载 Chromium 的 `libcronet.so`——官方 Linux 包里带了这个 so，但只有和 sing-box 二进制放在同一目录才会被加载，只拷二进制就会 `cronet: library not found` 后 FATAL（本项目安装脚本会把两者一起装到 `bin/`）。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
 - **三种代理模式**：规则代理 / 全局代理 / 直连，面板点一下就切，也可以 `opensingbox mode global`。
 - **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
 - **国内外分流**：GeoSite-CN / GeoIP-CN 直连，其余走代理；局域网与 DHCP 自动绕过。
 - **自带面板**：左侧导航 + 卡片式控制台，概览 / 订阅 / 节点 / 设置 / 日志五页，默认端口 `3323`。
+- **黑白名单**：按域名或 IP 强制走代理、强制直连（含子域名），优先级高于代理模式；面板「设置 → 黑白名单」或 `opensingbox lists` 管理，局域网段已内置直连。
 - **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive / socks / http。
 - **节点热切换**：走 Clash API 切策略组，不重启内核、不断已建立连接。
 - **zashboard 前端**：`/ui/` 直接托管官方前端，同源反代 Clash API，登录态共享。
@@ -90,13 +91,14 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 /opt/opensingbox/
 ├── bin/
 │   ├── sing-box          # SagerNet 官方发行版二进制（GPL-3.0）
+│   ├── libcronet.so      # sing-box 的 naive 出站要加载的同目录动态库（官方包自带，BSD-3）
 │   ├── mihomo            # MetaCubeX 官方发行版二进制（GPL-3.0）
 │   └── opensingbox       # 本仓库构建的面板 + CLI（MIT）
 ├── data/
 │   ├── sing-box.json     # sing-box 内核的自动生成配置（JSON）
 │   ├── mihomo.yaml       # mihomo 内核的自动生成配置（YAML）
 │   ├── mihomo/           # mihomo 的工作目录（GeoSite / MMDB 缓存）
-│   ├── settings.json     # 面板设置：内核、模式、端口、密码散列、订阅源、节点、DNS、TUN
+│   ├── settings.json     # 面板设置：内核、模式、端口、密码散列、订阅源、节点、DNS、TUN、黑白名单
 │   └── ruleset/          # geosite-cn.srs / geoip-cn.srs（sing-box 用，安装时下载到本地）
 ├── logs/
 │   ├── core.log
@@ -162,7 +164,7 @@ opensingbox logs            # 看内核日志末尾
 | 配置 | `data/sing-box.json` | `data/mihomo.yaml` |
 | 分流规则 | GeoSite-CN / GeoIP-CN 规则集 | `GEOSITE,cn` / `GEOIP,CN` |
 | ss / vmess / vless / trojan / hysteria2 / tuic | ✅ | ✅ |
-| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+），但依赖 cronet 动态库；官方 Linux 包缺库，探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
+| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+），需要 `libcronet.so` 与二进制同目录；探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
 
 切换方式两种，效果一样：
 
@@ -196,6 +198,41 @@ opensingbox mode           # 查看当前模式
 
 切模式会重新渲染配置、跑一次内核自带的校验（`sing-box check` / `mihomo -t`），通过才重启内核；
 校验不过只报错不重启，避免把网络弄断。想只改配置不重启，加 `--no-restart`。
+
+## 黑白名单：强制代理 / 强制直连
+
+除了「国内直连、其余走代理」，有些地址需要单独开口子：公司内网要直连，某个被墙的域名即使在国内也要走代理。
+面板「设置 → 黑白名单」四张表，每行一条，保存即重渲染配置并重启内核：
+
+| 表 | 作用 | 写法 |
+| --- | --- | --- |
+| 强制走代理的域名 | 命中就走代理，不管是不是国内域名 | `google.com`（等于 `*.google.com`）、`*.openai.com` |
+| 强制直连的域名 | 命中就直连，不走代理 | `taobao.com`、`company.internal` |
+| 强制走代理的 IP / 网段 | 命中目标 IP 就走代理 | `8.8.8.8`、`1.1.1.0/24` |
+| 强制直连的 IP / 网段 | 命中目标 IP 就直连 | `203.0.113.9`、`192.168.31.0/24` |
+
+命令行同样的四张表：
+
+```sh
+opensingbox lists                                      # 查看（不传参数）
+opensingbox lists set proxy-dom google.com,openai.com   # 强制代理域名（逗号或空格分隔，重复调用=覆盖）
+opensingbox lists set direct-dom taobao.com             # 强制直连域名
+opensingbox lists set proxy-cidr 8.8.8.8,1.1.1.0/24     # 强制代理 IP
+opensingbox lists set direct-cidr 203.0.113.9           # 强制直连 IP
+opensingbox lists set direct-dom                         # 不给值 = 清空这张表
+```
+
+规则顺序（两个内核一致，靠顺序表达优先级）：
+
+1. 强制直连域名 → 2. 强制走代理域名 → 3. 强制直连 IP → 4. 强制走代理 IP → 5. 局域网/私网直连 → 6. 国内直连（规则模式）→ 7. 剩下的按模式走
+
+几个细节：
+
+- 域名会连子域名一起匹配，写 `example.com` 就等于 `*.example.com`；大小写、前导点、`*.` 都会被规整掉。
+- 域名条目里写成 IP 会被忽略（IP 请写到 IP 那两张表），IP 既可以写单个地址（按 /32、/128 处理）也可以写 CIDR。
+- 名单里的域名同时改了 DNS 策略：强制直连域名用直连 DNS 解析，强制代理域名用代理 DNS 解析，避免拿 fake-ip 去判断。
+- 代理模式是 `direct` 时名单不生效（整体不代理，名单没有意义）；`rule` 和 `global` 下都生效。
+- 局域网段（127/8、10/8、172.16/12、192.168/16、100.64/10、fe80::/10 和 `.lan/.local/.arpa` 等后缀）是内置直连，不用另写。
 
 ## 订阅合并与对外订阅
 
@@ -300,12 +337,13 @@ sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三�
   `fatal Parse config error: unsupport proxy type: naive`——整个内核起不来，不是跳过该节点。
   所以面板会先读 `mihomo -v` 判版本，低于 1.19.36 就跳过这些节点并提示。
   注意 `mihomo -t` 对旧版也会报 `test is successful`，不能拿它当判据。
-- **sing-box**：1.13.0 起编进了 `with_naive_outbound`，但官方 Linux 发行包不带 libcronet，
-  配置一加载就 `cronet: library not found` 然后 FATAL 退出。面板会拿当前 `bin/sing-box`
-  试跑一份最小 naive 配置来判定，探不过就在 sing-box 下跳过这些节点（其它协议不受影响）。
+- **sing-box**：1.13.0 起编进了 `with_naive_outbound`，运行时按 `$ORIGIN` 找 `libcronet.so`——
+  官方 Linux 包把这个 so 一起发了，但只拷二进制就找不到，配置一加载就 `cronet: library not found` 然后 FATAL。
+  本项目安装脚本会把 `libcronet.so` 和二进制一起装进 `bin/`；手工替换内核时记得把 so 也放到同一目录。
+  面板会拿当前 `bin/sing-box` 试跑一份最小 naive 配置来判定，探不过就在 sing-box 下跳过这些节点。
 
-把 `bin/mihomo` 换成 1.19.36+，或把 `bin/sing-box` 换成带 cronet 的版本（官方 Windows / Android 包，
-或自己带库编译），探测会自动通过，naive 节点就会进对应内核的策略组，不用改配置。
+把 `bin/mihomo` 换成 1.19.36+，或把 `bin/sing-box` 连同官方包里的 `libcronet.so` 一起放进 `bin/`，
+探测会自动通过，naive 节点就会进对应内核的策略组，不用改配置。
 
 **切到 mihomo 报「mihomo 内核没有安装」？**
 
