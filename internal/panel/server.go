@@ -480,7 +480,7 @@ func (sv *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	resp := map[string]any{"ok": true, "added": len(s.Nodes), "skipped": res.Skipped, "errors": res.Errs}
+	resp := map[string]any{"ok": true, "added": len(res.Nodes), "skipped": res.Skipped, "errors": res.Errs}
 	if !req.NoRestart {
 		if err := sv.applyCore(); err != nil {
 			resp["warn"] = err.Error()
