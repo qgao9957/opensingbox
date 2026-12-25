@@ -62,7 +62,7 @@ const loginPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"
 <body><div class="wrap"><div class="card">
 <div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
 <h1>登录</h1>
-<p class="sub">sing-box 路由器端面板</p>
+<p class="sub">sing-box / mihomo 路由器端面板</p>
 <label>面板密码</label><input id="p" type="password" autocomplete="current-password">
 <button class="go" id="go">登录</button>
 <div class="msg" id="msg"></div>
@@ -190,7 +190,8 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="tx">日志</span></a>
     </nav>
     <div class="side-foot">
-      <div class="kf-title"><b>sing-box</b><span>内核</span></div>
+      <div class="kf-title"><b>sing-box / mihomo</b><span>内核</span></div>
+      <div class="kf-row"><span>当前内核</span><b id="f-core">-</b></div>
       <div class="kf-row"><span>内核版本</span><b id="f-ver">-</b></div>
       <div class="kf-row"><span>服务管理</span><b id="f-init">-</b></div>
       <div class="kf-row"><span>面板端口</span><b id="f-port">-</b></div>
@@ -234,10 +235,19 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
           <button class="btn danger" id="c-stop">停止内核</button>
           <span class="hint" id="ov-selected"></span>
         </div>
+        <div class="row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)">
+          <span class="hint">内核</span>
+          <select class="i" id="core-select" style="width:180px">
+            <option value="sing-box">sing-box</option>
+            <option value="mihomo">mihomo</option>
+          </select>
+          <button class="btn" id="core-apply">切换内核</button>
+          <span class="hint" id="core-hint">naive 节点只能跑在 mihomo 上</span>
+        </div>
       </div>
 
       <div class="card">
-        <h2>分流概况 <span class="tag">sing-box 运行时</span>
+        <h2>分流概况 <span class="tag" id="ov-coret">
           <span class="right"><a class="btn ghost" href="/ui/" target="_blank" rel="noreferrer">打开 zashboard</a></span></h2>
         <div class="grid">
           <div class="kv"><span>当前策略</span><b id="ov-policy">-</b></div>
@@ -260,10 +270,10 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
           <button class="btn" id="sub-update">用上次链接更新</button>
         </div>
         <label class="f">或者直接粘贴分享链接（每行一条，也可整段 base64）</label>
-        <textarea class="i" id="sub-text" placeholder="ss://...&#10;vmess://...&#10;vless://..."></textarea>
+        <textarea class="i" id="sub-text" placeholder="ss://...&#10;vmess://...&#10;vless://...&#10;naive+https://..."></textarea>
         <div class="row" style="margin-top:10px">
           <button class="btn" id="sub-paste">解析粘贴内容</button>
-          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic</span>
+          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive</span>
         </div>
       </div>
       <div class="card">
@@ -287,7 +297,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         <table><thead><tr><th style="width:26px"></th><th>名称</th><th>协议</th><th>服务器</th></tr></thead>
         <tbody id="node-body"></tbody></table>
         <p class="hint" id="node-empty" style="display:none;margin:10px 0 0">还没有节点，先去「订阅」导入。</p>
-        <p class="hint" style="margin:10px 0 0">绿点表示当前策略组正在使用该节点；切换优先走 Clash API 热切换，不重启内核。</p>
+        <p class="hint" style="margin:10px 0 0">绿点表示当前策略组正在使用该节点；切换优先走 Clash API 热切换，不重启内核。标「需 mihomo」的节点要先切到 mihomo 内核。</p>
       </div>
     </section>
 
@@ -296,6 +306,10 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
       <div class="card">
         <h2>基础设置</h2>
         <div class="grid">
+          <div><label class="f">当前内核</label><select class="i" id="set-core">
+            <option value="sing-box">sing-box</option>
+            <option value="mihomo">mihomo</option>
+          </select></div>
           <div><label class="f">面板端口</label><input class="i" id="set-port" type="number" min="1" max="65535"></div>
           <div><label class="f">直连 DNS</label><input class="i" id="set-dns-direct"></div>
           <div><label class="f">代理 DNS</label><input class="i" id="set-dns-proxy"></div>
@@ -303,7 +317,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         </div>
         <div class="row" style="margin-top:12px">
           <button class="btn primary" id="set-save">保存设置</button>
-          <span class="hint">改端口后面板会重启一次，要用新端口重新打开</span>
+          <span class="hint">改端口后面板会重启一次，要用新端口重新打开；换内核会自动重启内核</span>
         </div>
       </div>
       <div class="card">
@@ -362,6 +376,7 @@ async function loadStatus(){
   const state=s.running?'运行中':'已停止';
   $('#f-state').textContent=state;
   $('#f-dot').className='dot '+(s.running?'on':'off');
+  $('#f-core').textContent=s.core||'sing-box';
   $('#f-ver').textContent=s.core_version||'-';
   $('#f-init').textContent=s.init||'-';
   $('#f-port').textContent=s.panel_port;
@@ -381,11 +396,28 @@ async function loadStatus(){
   $('#sub-time').textContent=s.sub_updated||'-';
   $('#sub-nodes').textContent=s.nodes;
   if(!$('#sub-url').value)$('#sub-url').value=s.sub_url||'';
+  // 内核选择：不可用的内核标灰，naive 节点数量提示
+  store_core=s.core||'sing-box';
+  $('#core-select').value=s.core||'sing-box';
+  $('#set-core').value=s.core||'sing-box';
+  $('#ov-coret').textContent=(s.core||'sing-box')+' 运行时';
+  (s.cores||[]).forEach(c=>{
+    ['#core-select','#set-core'].forEach(id=>{
+      const o=$(id).querySelector('option[value="'+c.name+'"]');
+      if(o){o.disabled=!c.installed;o.textContent=c.name+(c.installed?'':'（未安装）')}
+    });
+  });
+  if(s.nodes_mihomo>0&&s.core!=='mihomo'){
+    $('#core-hint').textContent='有 '+s.nodes_mihomo+' 个 naive 节点只有 mihomo 能用，当前被跳过';
+  }else{
+    $('#core-hint').textContent='naive 节点只能跑在 mihomo 上';
+  }
   return s;
 }
 
 async function loadSettings(){
   const s=await api('/api/settings');
+  $('#set-core').value=s.core||'sing-box';
   $('#set-port').value=s.panel_port;
   $('#set-dns-direct').value=s.dns.direct;
   $('#set-dns-proxy').value=s.dns.proxy;
@@ -398,13 +430,16 @@ async function loadNodes(){
   sel.innerHTML='<option value="auto">自动优选（auto）</option>';
   const tb=$('#node-body');tb.innerHTML='';
   d.nodes.forEach(n=>{
-    const o=document.createElement('option');o.value=n.tag;o.textContent=n.tag;if(n.selected)o.selected=true;sel.appendChild(o);
+    const o=document.createElement('option');o.value=n.tag;o.textContent=n.tag+(n.usable===false?'（需 mihomo）':'');if(n.selected)o.selected=true;sel.appendChild(o);
     const tr=document.createElement('tr');if(n.selected)tr.className='sel';
     const td0=document.createElement('td');
     const dot=document.createElement('span');dot.className='dot '+(n.selected?'on':'');td0.appendChild(dot);
     const nm=document.createElement('div');nm.className='nm';
     const sp=document.createElement('span');sp.textContent=n.tag;
     nm.appendChild(sp);
+    if(n.usable===false){
+      const w=document.createElement('span');w.className='tag';w.textContent='需 mihomo';nm.appendChild(w);
+    }
     const td1=document.createElement('td');td1.appendChild(nm);
     const td2=document.createElement('td');td2.className='mono';td2.textContent=n.type;
     const td3=document.createElement('td');td3.className='mono';td3.textContent=n.server;
@@ -429,6 +464,15 @@ $('#f-restart').onclick=async()=>{await api('/api/core/restart',{method:'POST'})
 $('#c-start').onclick=async()=>{await api('/api/core/start',{method:'POST'});toast('内核已启动');loadStatus().catch(()=>{})};
 $('#c-restart').onclick=async()=>{await api('/api/core/restart',{method:'POST'});toast('内核已重启');loadStatus().catch(()=>{})};
 $('#c-stop').onclick=async()=>{if(!confirm('停止内核后整机代理会中断，继续？'))return;await api('/api/core/stop',{method:'POST'});toast('内核已停止');loadStatus().catch(()=>{})};
+const switchCore=async(next)=>{
+  if(next===store_core)return toast('已经是 '+next+' 内核');
+  toast('正在切换到 '+next+' 内核…');
+  const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({core:next})});
+  if(r.warn)toast(r.warn,true);else toast('已切换到 '+next);
+  await loadStatus().catch(()=>{});loadNodes().catch(()=>{});
+};
+let store_core='';
+$('#core-apply').onclick=()=>switchCore($('#core-select').value);
 $('#sub-fetch').onclick=async()=>{
   const url=$('#sub-url').value.trim();if(!url)return toast('先填订阅链接',true);
   toast('正在拉取订阅…');
@@ -459,12 +503,15 @@ $('#node-apply').onclick=async()=>{
 };
 $('#set-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({
+    core:$('#set-core').value,
     panel_port:parseInt($('#set-port').value,10),
     dns:{direct:$('#set-dns-direct').value.trim(),proxy:$('#set-dns-proxy').value.trim()},
     tun:{address:$('#set-tun-addr').value.trim()}
   })});
   toast('已保存');
+  if(r.core_changed)toast('内核已切换到 '+r.core);
   if(r.warn)toast(r.warn,true);
+  loadStatus().catch(()=>{});
   if(r.panel_restart){alert('端口已改，面板正在重启，请用新端口重新打开');}
 };
 $('#pass-save').onclick=async()=>{
