@@ -48,8 +48,14 @@
 **naive 协议**
 
 - 订阅解析新增 `naive://` / `naive+https://` / `naive+quic://`，支持 `user:pass@host:port`、`sni`、`insecure`。
-- naive 只有 mihomo 内核能跑（sing-box 官方二进制缺 libcronet，`type: naive` 出站会 FATAL）；
-  sing-box 渲染时自动跳过这些节点并在导入/状态里提示，mihomo 渲染时保留并参与策略组。
+- naive 在 mihomo 侧是原生实现，直接能跑；sing-box 从 1.13.0 起也有 naive 出站
+  （编译标签 `with_naive_outbound`），但运行时依赖 Chromium 的 cronet 动态库，
+  官方 Linux 发行包缺库，`sing-box check` 会 `cronet: library not found` 后 FATAL。
+- 新增 `internal/core/cronet.go`：用当前 `bin/sing-box` 试跑一份最小 naive 配置来判定能力，
+  结果按二进制大小 + 修改时间缓存。探测通过才把 naive 节点写进 sing-box 配置，否则跳过并提示；
+  mihomo 渲染始终保留。换成带 cronet 的 sing-box 后会自动生效，不用改代码。
+- `/api/status` 新增 `naive_singbox`（当前 sing-box 能否跑 naive），`/api/nodes` 的 `requires` 改为 `naive`，
+  面板文案由「只有 mihomo 能用」改成「mihomo 原生 / sing-box 需 cronet」。
 - 面板 `/api/nodes` 每项新增 `usable` 与 `requires:"mihomo"`，节点表显示「需 mihomo」标记。
 
 **面板**

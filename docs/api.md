@@ -16,7 +16,7 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（只有 mihomo 能用的节点数）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
+| GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（naive 类节点数）、`naive_singbox`（当前 sing-box 能否跑 naive，即 cronet 是否可用）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
 | GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN |
 | PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
 
@@ -25,7 +25,7 @@
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/api/sub` | `{"url":"..."}` 拉取并应用；或 `{"text":"<分享链接>"}` 直接解析；`update:true` 复用已存链接；`no_restart:true` 只落库不重启 |
-| GET | `/api/nodes` | 节点列表与当前选择；每项含 `usable`（当前内核能否用）与 `requires`（例如 `"mihomo"`），响应含 `core` |
+| GET | `/api/nodes` | 节点列表与当前选择；每项含 `usable`（当前内核能否用）与 `requires`（例如 `"naive"`），响应含 `core` |
 | POST | `/api/nodes/select` | `{"tag":"..."}`；先走 Clash API 热切换，失败再改配置重启。选择已落库但生效失败时返回 `200` + `warn` |
 
 `/api/sub` 返回 `{"ok":true,"added":N,"skipped":M,"errors":[...]}`（`added` 是本次新增的节点数）；
@@ -53,8 +53,11 @@
 按新内核渲染配置 → 用对应内核校验（`sing-box check` / `mihomo -t`）→ 重启 `opensingbox` 服务。
 服务本身跑的是 `opensingbox core run`，所以切内核不需要改 systemd / procd 单元。
 
-naive 节点（`naive` / `naive+https` / `naive+quic`）只能跑在 mihomo 上；选 sing-box 时它们会被跳过，
-`/api/nodes` 里 `usable=false`、`requires="mihomo"`。
+naive 节点（`naive` / `naive+https` / `naive+quic`）：mihomo 原生支持；sing-box 虽然从 1.13.0 起有 naive 出站
+（`with_naive_outbound`），但运行时依赖 cronet 动态库，官方 Linux 包缺库会 FATAL。
+面板会拿当前 `bin/sing-box` 试跑一份最小 naive 配置来判定，`/api/status` 的 `naive_singbox` 就是这个结果：
+为 `false` 时 sing-box 渲染会跳过 naive 节点，`/api/nodes` 里它们 `usable=false`、`requires="naive"`；
+换成带 cronet 的 sing-box 后 `naive_singbox` 变 `true`，naive 就会进 sing-box 的策略组。
 
 ## 代理模式
 

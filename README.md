@@ -25,7 +25,7 @@
 
 - **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
 - **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
-- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别，这类节点只有 mihomo 内核能跑（sing-box 官方二进制缺 libcronet），面板会标出来。
+- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 是原生实现，直接能跑；sing-box 从 1.13.0 起也有 naive 出站（编译标签 `with_naive_outbound`），但它要调 Chromium 的 cronet 动态库，官方 Linux 包缺库、加载即 FATAL。所以面板会先用当前二进制试跑一次 naive 配置，探到能用才把这类节点写进 sing-box 配置，否则跳过并提示。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
 - **三种代理模式**：规则代理 / 全局代理 / 直连，面板点一下就切，也可以 `opensingbox mode global`。
 - **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
@@ -162,7 +162,7 @@ opensingbox logs            # 看内核日志末尾
 | 配置 | `data/sing-box.json` | `data/mihomo.yaml` |
 | 分流规则 | GeoSite-CN / GeoIP-CN 规则集 | `GEOSITE,cn` / `GEOIP,CN` |
 | ss / vmess / vless / trojan / hysteria2 / tuic | ✅ | ✅ |
-| naive（`naive+https` / `naive+quic`） | ❌ 官方二进制缺 libcronet，节点会被跳过 | ✅ |
+| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+），但依赖 cronet 动态库；官方 Linux 包缺库，探测不通过时这些节点会被跳过 | ✅ 原生实现，不依赖 cronet |
 
 切换方式两种，效果一样：
 
@@ -293,9 +293,12 @@ sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三�
 
 **订阅里有 naive 节点，导入后连不上？**
 
-naive 只有 mihomo 内核支持（sing-box 官方二进制没带 libcronet，配置里写 naive 会直接起不来）。
-执行 `opensingbox core use mihomo`，或在面板里切到 mihomo，这些节点就会进策略组；
-sing-box 内核下它们会被自动跳过，其它协议不受影响。
+naive 在 sing-box 侧是「有出站但要有 cronet 库」：1.13.0 起编进了 `with_naive_outbound`，
+可官方 Linux 发行包不带 libcronet，配置一加载就 `cronet: library not found` 然后 FATAL 退出。
+所以面板会先探测当前 `bin/sing-box`：探不过就在 sing-box 下跳过这些节点（其它协议不受影响），
+想立刻用就 `opensingbox core use mihomo`——mihomo 的 naive 是原生实现，直接能跑。
+如果你换上了带 cronet 的 sing-box（官方 Windows / Android 包，或自己带库编译的版本），
+探测会自动通过，naive 节点就会进 sing-box 的策略组。
 
 **切到 mihomo 报「mihomo 内核没有安装」？**
 
