@@ -1,6 +1,6 @@
 # 面板 HTTP 接口
 
-面板默认监听 `0.0.0.0:2080`。除了 `/login`、`/api/setup`、`/api/login`，其余接口都要求会话 Cookie
+面板默认监听 `0.0.0.0:3323`。除了 `/login`、`/api/setup`、`/api/login`，其余接口都要求会话 Cookie
 （`opensingbox_session`）。未登录返回 `401`，未初始化返回 `409`。
 
 ## 认证
@@ -55,7 +55,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `/admin` | 自带控制台（状态、订阅、节点、设置、日志） |
+| `/admin` | 自带控制台（左侧导航：概览 / 订阅 / 节点 / 设置 / 日志） |
 | `/ui/` | zashboard 官方前端（静态文件在 `/opt/opensingbox/panel/web`） |
 | `/login` | 登录 / 首次设置密码 |
 

@@ -2,7 +2,7 @@
 # opensingbox 安装脚本
 #
 #   curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
-#   sh install.sh --port 2080
+#   sh install.sh --port 3323
 #
 # 组装内容：sing-box 内核（官方发行版）+ zashboard 前端（官方发行版）+ opensingbox 面板（本仓库发行版）。
 # 支持 OpenWrt（procd）与 Debian / Ubuntu（systemd），x86_64 与 aarch64。
@@ -23,7 +23,7 @@ usage() {
   cat <<EOF
 opensingbox 安装脚本
 
-  --port N          面板端口（默认 2080，已有安装时保留原端口）
+  --port N          面板端口（默认 3323，已有安装时保留原端口）
   --version vX.Y.Z  指定 opensingbox 版本（默认最新发行版）
   --mirror URL      GitHub 加速前缀，例如 https://ghfast.top
   --panel-file F    使用本地面板二进制（离线安装）
@@ -258,7 +258,7 @@ fi
 
 # ---------- 设置与配置 ----------
 if [ ! -f "$ROOT/data/settings.json" ]; then
-  [ -n "$PORT" ] || PORT=2080
+  [ -n "$PORT" ] || PORT=3323
   printf '{\n  "version": 1,\n  "panel_port": %s,\n  "password_hash": "",\n  "password_salt": "",\n  "core": "sing-box",\n  "sub_url": "",\n  "sub_updated": "",\n  "selected": "",\n  "nodes": [],\n  "dns": {"direct": "223.5.5.5", "proxy": "https://1.1.1.1/dns-query"},\n  "tun": {"address": "172.19.0.1/30", "stack": "gvisor", "mtu": 9000}\n}\n' "$PORT" > "$ROOT/data/settings.json"
   chmod 600 "$ROOT/data/settings.json"
   log "写入默认设置，面板端口 $PORT"
@@ -271,7 +271,7 @@ export OPENSINGBOX_ROOT="$ROOT"
 log "配置生成并校验通过"
 
 # ---------- 服务 ----------
-PANEL_PORT="$("$ROOT/bin/opensingbox" port 2>/dev/null || echo 2080)"
+PANEL_PORT="$("$ROOT/bin/opensingbox" port 2>/dev/null || echo 3323)"
 
 install_systemd() {
   cat > /etc/systemd/system/opensingbox.service <<EOF

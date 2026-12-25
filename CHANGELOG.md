@@ -9,12 +9,15 @@
 - `scripts/install.sh`：自动识别 OpenWrt（procd）/ Debian / Ubuntu（systemd）与 x86_64 / aarch64，
   自动补系统依赖，下载 sing-box 与 zashboard 官方发行版、本仓库面板二进制，
   下载 GeoSite / GeoIP 规则集，生成配置并启动服务。
+- 面板默认端口 **3323**（`install.sh --port` 可改，已装过的保留原端口）。
 - 支持 `--port`、`--mirror`、`--panel-file`、`--singbox-file`、`--skip-deps`、`--skip-ruleset`、`--no-service`。
 - `scripts/update.sh` 复用安装流程，升级保留订阅、节点与面板密码。
 - `scripts/uninstall.sh`，`--purge` 连数据一起删。
 
 **面板**
 
+- 版式：左侧竖排导航（概览 / 订阅 / 节点 / 设置 / 日志）+ 顶部页签 + 卡片式内容区，
+  侧栏底部常驻内核状态；窄屏自动收起侧栏。
 - 首次访问设置密码，PBKDF2-HMAC-SHA256 加盐存储，会话用 HMAC 签名 Cookie，改密码即全端下线。
 - 订阅导入：订阅链接或粘贴分享链接，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic，
   整段 base64 订阅自动解码，重名节点自动去重。
