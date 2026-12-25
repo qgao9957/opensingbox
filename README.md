@@ -278,10 +278,11 @@ opensingbox limit clear                        # 撤掉全部限速
 - 只影响经 LAN 网卡的流量，TUN 内部流量不参与整形。
 - 开机时随内核一起下发（`opensingbox core run` 启动阶段执行），失败只记日志、不影响代理启动。
 
-两点注意：
+三点注意：
 
 - 需要 root 和 `NET_ADMIN`；容器里通常拿不到，会如实报 `Operation not permitted`。
-- 上行依赖 `ifb` 模块（OpenWrt 一般自带，`modprobe ifb`）。
+- OpenWrt 上要装完整版 `tc`（`opkg install tc`）和内核模块 `kmod-sched-core`（htb 队列）、
+  `kmod-ifb`（上行重定向）；缺了会在 `limit apply` 时直接报出来。
 - `tc qdisc ... root` 是替换该网卡的根队列，所以**如果这台机器上已经跑着 SQM / cake 之类的整形，会被这套限速覆盖**，两者选一个用。
 
 ## 订阅合并与对外订阅
