@@ -21,7 +21,7 @@ import (
 const DefaultRoot = "/opt/opensingbox"
 
 // DefaultPanelPort 是新装时的默认面板端口。
-const DefaultPanelPort = 2080
+const DefaultPanelPort = 3323
 
 // Nodes 目录结构。
 func Root() string {

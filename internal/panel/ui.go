@@ -1,34 +1,48 @@
 package panel
 
-// 面板自带的最小 HTML 界面：未使用 zashboard 的部分（登录、订阅、节点、设置、日志）。
+// 面板前端页面。版式参照常见路由器代理面板的通用做法：左侧竖排导航 + 顶部页签 + 卡片式内容区。
+// 全部 HTML/CSS/JS 为本仓库自写，不引用任何第三方面板的代码或素材。
 
-const authStyle = `
+const baseStyle = `
 <style>
-:root{--bg:#0e1116;--card:#161b22;--line:#232a35;--fg:#e6edf3;--dim:#8b949e;--acc:#3fb950;--warn:#d29922;--err:#f85149}
+:root{
+  --bg:#f3f4f6;--card:#fff;--line:#e6e8ec;--fg:#1f2328;--dim:#6b7280;--dim2:#9aa1ab;
+  --acc:#16a34a;--acc-bg:#e8f6ed;--blue:#3b82f6;--blue-bg:#eaf2fe;--warn:#d97706;--err:#dc2626;
+  --side:#fff;--radius:12px;
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI","Noto Sans SC",system-ui,sans-serif}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","PingFang SC",system-ui,sans-serif}
+a{color:var(--blue);text-decoration:none}
+button{font-family:inherit}
+</style>`
+
+const authStyle = baseStyle + `
+<style>
 .wrap{max-width:420px;margin:12vh auto;padding:0 20px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px}
-h1{font-size:18px;margin:0 0 4px}
-p.sub{color:var(--dim);margin:0 0 20px;font-size:13px}
-label{display:block;font-size:13px;color:var(--dim);margin:14px 0 6px}
-input{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#0d1117;color:var(--fg);font-size:14px;outline:none}
-input:focus{border-color:#388bfd}
-button{width:100%;margin-top:18px;padding:10px;border:0;border-radius:8px;background:#238636;color:#fff;font-size:14px;cursor:pointer}
-button:hover{background:#2ea043}
-button:disabled{opacity:.6;cursor:default}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:26px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+.brand{display:flex;align-items:center;gap:8px;margin-bottom:18px}
+.mark{width:22px;height:22px;border-radius:7px;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700}
+h1{font-size:17px;margin:0 0 4px;font-weight:600}
+p.sub{color:var(--dim);margin:0 0 18px;font-size:13px}
+label{display:block;font-size:12px;color:var(--dim);margin:14px 0 6px}
+input{width:100%;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--fg);font-size:14px;outline:none}
+input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-bg)}
+button.go{width:100%;margin-top:18px;padding:10px;border:0;border-radius:9px;background:var(--acc);color:#fff;font-size:14px;font-weight:500;cursor:pointer}
+button.go:hover{filter:brightness(1.06)}
 .msg{margin-top:12px;font-size:13px;min-height:20px;color:var(--err)}
-.msg.ok{color:var(--acc)}
 </style>`
 
 const setupPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 初始化</title>` + authStyle + `</head>
 <body><div class="wrap"><div class="card">
-<h1>opensingbox 初始化</h1>
-<p class="sub">第一次打开面板，先设置一个管理密码（至少 6 位）。</p>
+<div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
+<h1>初始化面板</h1>
+<p class="sub">第一次打开，先设置一个管理密码（至少 6 位）。</p>
 <label>面板密码</label><input id="p1" type="password" autocomplete="new-password">
 <label>再输一次</label><input id="p2" type="password" autocomplete="new-password">
-<button id="go">设置密码并进入</button>
+<button class="go" id="go">设置密码并进入</button>
 <div class="msg" id="msg"></div>
 </div></div><script>
 const $=s=>document.querySelector(s);
@@ -40,15 +54,17 @@ $('#go').onclick=async()=>{const m=$('#msg');m.className='msg';
  const j=await r.json().catch(()=>({}));
  if(r.ok){location.href='/admin'}else{m.textContent=j.error||'设置失败'}
 };
+$('#p2').onkeydown=e=>{if(e.key==='Enter')$('#go').click()};
 </script></body></html>`
 
 const loginPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 登录</title>` + authStyle + `</head>
 <body><div class="wrap"><div class="card">
-<h1>opensingbox</h1>
+<div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
+<h1>登录</h1>
 <p class="sub">sing-box 路由器端面板</p>
 <label>面板密码</label><input id="p" type="password" autocomplete="current-password">
-<button id="go">登录</button>
+<button class="go" id="go">登录</button>
 <div class="msg" id="msg"></div>
 </div></div><script>
 const $=s=>document.querySelector(s);
@@ -60,138 +76,262 @@ $('#go').onclick=send;$('#p').onkeydown=e=>{if(e.key==='Enter')send()};
 </script></body></html>`
 
 const noFrontendPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<title>opensingbox</title>` + authStyle + `</head><body><div class="wrap"><div class="card">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox</title>` + authStyle + `</head>
+<body><div class="wrap"><div class="card">
+<div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
 <h1>前端还没装好</h1>
-<p class="sub">面板服务已经在跑，但 <code>panel/web</code> 目录里没有 zashboard 静态文件。
-重新跑一次安装脚本（或 update.sh）会把前端补上。管理接口可以直接访问 <a href="/admin" style="color:#58a6ff">/admin</a>。</p>
+<p class="sub">面板服务已经在跑，但 <code>panel/web</code> 里没有 zashboard 静态文件。
+重新跑一次 install.sh / update.sh 会补上。管理页面可以直接用 <a href="/admin">/admin</a>。</p>
 </div></div></body></html>`
 
 const adminPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 控制台</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 控制台</title>` + baseStyle + `
 <style>
-:root{--bg:#0e1116;--card:#161b22;--line:#232a35;--fg:#e6edf3;--dim:#8b949e;--acc:#3fb950;--warn:#d29922;--err:#f85149}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI","Noto Sans SC",system-ui,sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(14,17,22,.92);backdrop-filter:blur(8px);z-index:5}
-.logo{font-weight:600;letter-spacing:.3px}
-.pill{font-size:12px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--dim)}
-.pill.on{color:#0e1116;background:var(--acc);border-color:var(--acc)}
-.pill.off{color:#fff;background:#8b3a3a;border-color:#8b3a3a}
-header .sp{flex:1}
-a.btn,button.btn{display:inline-block;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#21262d;color:var(--fg);font-size:13px;cursor:pointer;text-decoration:none}
-button.btn:hover,a.btn:hover{border-color:#388bfd}
-button.btn.primary{background:#238636;border-color:#238636;color:#fff}
-button.btn.danger{background:#8b2f2f;border-color:#8b2f2f;color:#fff}
-main{max-width:1000px;margin:0 auto;padding:20px;display:grid;gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
-.card h2{font-size:14px;margin:0 0 12px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.6px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.kv{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:12px}
-.kv b{display:block;font-size:18px;font-weight:600}
-.kv span{color:var(--dim);font-size:12px}
-label{display:block;font-size:12px;color:var(--dim);margin:10px 0 6px}
-input,textarea,select{width:100%;padding:9px 11px;border-radius:8px;border:1px solid var(--line);background:#0d1117;color:var(--fg);font-size:13px;outline:none;font-family:inherit}
-textarea{min-height:110px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
-input:focus,textarea:focus{border-color:#388bfd}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.row>*{flex:0 0 auto}
-.row .grow{flex:1 1 240px}
+.app{display:flex;min-height:100vh}
+
+/* ---------- 左侧栏 ---------- */
+.side{width:186px;flex:0 0 186px;background:var(--side);border-right:1px solid var(--line);
+  display:flex;flex-direction:column;position:sticky;top:0;height:100vh;transition:flex-basis .18s,width .18s}
+.brand{display:flex;align-items:center;gap:8px;padding:14px 14px 10px}
+.mark{width:22px;height:22px;border-radius:7px;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700;flex:0 0 auto}
+.bname{font-size:13.5px;font-weight:600;letter-spacing:.2px;white-space:nowrap;overflow:hidden}
+.collapse{margin-left:auto;border:0;background:transparent;color:var(--dim2);cursor:pointer;font-size:14px;line-height:1;padding:2px 4px;border-radius:6px}
+.collapse:hover{background:var(--bg);color:var(--fg)}
+nav{padding:4px 10px;display:flex;flex-direction:column;gap:2px}
+.nav{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;color:#404652;font-size:13.5px;cursor:pointer;white-space:nowrap}
+.nav:hover{background:#f6f7f9}
+.nav.on{background:#eef1f5;color:#111827;font-weight:500}
+.nav svg{width:16px;height:16px;flex:0 0 auto;opacity:.75}
+.nav.on svg{opacity:1}
+.nav .badge{margin-left:auto;font-size:11px;color:var(--dim);background:#eef1f5;border-radius:999px;padding:0 6px}
+.side-foot{margin-top:auto;padding:12px;border-top:1px solid var(--line);font-size:12px}
+.kf-title{display:flex;align-items:center;gap:6px;color:var(--dim);margin-bottom:8px;font-size:11.5px}
+.kf-title b{color:var(--fg);font-weight:600;font-size:12px}
+.kf-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0;color:var(--dim)}
+.kf-row b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kf-state{display:flex;align-items:center;gap:6px;margin-top:8px;padding:6px 8px;border-radius:8px;background:var(--bg)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim2);flex:0 0 auto}
+.dot.on{background:var(--acc);box-shadow:0 0 0 3px var(--acc-bg)}
+.dot.off{background:var(--err);box-shadow:0 0 0 3px #fdeaea}
+.kf-actions{display:flex;gap:6px;margin-top:8px}
+.mini{flex:1;display:grid;place-items:center;height:26px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--dim);cursor:pointer;font-size:13px}
+.mini:hover{border-color:#cfd4da;color:var(--fg)}
+
+/* ---------- 主区 ---------- */
+.main{flex:1;min-width:0;padding:0 14px 22px}
+.top{display:flex;align-items:center;gap:8px;padding:10px 2px;position:sticky;top:0;background:rgba(243,244,246,.92);backdrop-filter:blur(6px);z-index:4}
+.tabs{display:flex;align-items:center;gap:2px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;overflow:auto;max-width:100%}
+.tab{border:0;background:transparent;color:#4b5563;font-size:13px;padding:5px 11px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.tab:hover{color:#111827}
+.tab.on{background:#eef1f5;color:#111827;font-weight:500}
+.tab i{font-style:normal;color:var(--dim2);font-size:11.5px;margin-left:4px}
+.sp{flex:1}
+.ico{width:30px;height:30px;display:grid;place-items:center;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--dim);cursor:pointer;font-size:13px}
+.ico:hover{color:var(--fg);border-color:#cfd4da}
+.page{display:none}
+.page.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:10px;box-shadow:0 1px 2px rgba(16,24,40,.035)}
+.card>h2{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin:0 0 12px;color:#111827}
+.card>h2 .tag{font-size:11px;font-weight:400;color:var(--dim);background:var(--bg);border-radius:999px;padding:1px 7px}
+.card>h2 .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+.kv{background:#fafbfc;border:1px solid var(--line);border-radius:10px;padding:11px 12px}
+.kv span{display:block;color:var(--dim);font-size:11.5px;margin-bottom:4px}
+.kv b{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.kv b small{font-size:11.5px;font-weight:400;color:var(--dim);margin-left:4px}
+label.f{display:block;font-size:12px;color:var(--dim);margin:12px 0 6px}
+input.i,textarea.i,select.i{width:100%;padding:8px 11px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--fg);font-size:13px;outline:none;font-family:inherit}
+input.i:focus,textarea.i:focus,select.i:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-bg)}
+textarea.i{min-height:104px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row .grow{flex:1 1 240px;min-width:0}
+.btn{padding:7px 13px;border-radius:9px;border:1px solid var(--line);background:#fff;color:#374151;font-size:13px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#cfd4da}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.ghost{background:#fafbfc}
+.btn.danger{color:var(--err);border-color:#f3d4d4;background:#fdf6f6}
+.hint{color:var(--dim2);font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
-th{color:var(--dim);font-weight:500;font-size:12px}
-td.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--dim)}
-tr.sel td{color:var(--acc)}
-pre#log{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:320px;overflow:auto;font-size:12px;margin:0;white-space:pre-wrap;word-break:break-all}
-.hint{color:var(--dim);font-size:12px}
-.toast{position:fixed;right:16px;bottom:16px;background:#21262d;border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13px;opacity:0;transition:.2s;max-width:360px}
-.toast.show{opacity:1}
-.toast.err{border-color:var(--err)}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:500;font-size:11.5px;background:#fafbfc}
+tbody tr:hover{background:#fafbfc}
+tbody tr.sel{background:var(--acc-bg)}
+td.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#4b5563}
+td .nm{display:flex;align-items:center;gap:7px}
+pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:10px;padding:12px;max-height:420px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-all;line-height:1.55}
+.toast{position:fixed;right:16px;bottom:16px;background:#111827;color:#fff;border-radius:10px;padding:9px 14px;font-size:13px;opacity:0;transition:.2s;max-width:340px;z-index:20}
+.toast.show{opacity:.95}
+.toast.err{background:var(--err)}
+
+@media (max-width:820px){
+  .side{position:fixed;z-index:10;box-shadow:0 8px 30px rgba(16,24,40,.12)}
+  .side.mini-mode{width:0;flex-basis:0;overflow:hidden;border-right:0}
+  .main{padding:0 10px 20px}
+}
+.side.mini-mode{width:56px;flex-basis:56px}
+.side.mini-mode .bname,.side.mini-mode .nav span.tx,.side.mini-mode .side-foot{display:none}
+.side.mini-mode .nav{justify-content:center;padding:8px 0}
 </style></head><body>
-<header>
-  <span class="logo">opensingbox</span>
-  <span class="pill" id="state">读取中…</span>
-  <span class="sp"></span>
-  <a class="btn" href="/ui/" target="_blank" rel="noreferrer">zashboard</a>
-  <button class="btn" id="logout">退出</button>
-</header>
-<main>
-  <section class="card">
-    <h2>运行状态</h2>
-    <div class="grid">
-      <div class="kv"><b id="k-core">-</b><span>内核版本</span></div>
-      <div class="kv"><b id="k-nodes">-</b><span>节点数</span></div>
-      <div class="kv"><b id="k-port">-</b><span>面板端口</span></div>
-      <div class="kv"><b id="k-init">-</b><span>服务管理</span></div>
-    </div>
-    <div class="row" style="margin-top:14px">
-      <button class="btn" id="c-start">启动内核</button>
-      <button class="btn" id="c-restart">重启内核</button>
-      <button class="btn danger" id="c-stop">停止内核</button>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>订阅导入</h2>
-    <label>订阅链接（机场 Clash / 通用订阅均可，支持 ss / vmess / vless / trojan / hysteria2 / tuic）</label>
-    <div class="row">
-      <input class="grow" id="sub-url" placeholder="https://example.com/api/v1/client/subscribe?token=...">
-      <button class="btn primary" id="sub-fetch">拉取并应用</button>
-    </div>
-    <label>或者直接粘贴分享链接（每行一条，也可以整段 base64）</label>
-    <textarea id="sub-text" placeholder="ss://...&#10;vmess://..."></textarea>
-    <div class="row" style="margin-top:10px">
-      <button class="btn" id="sub-paste">解析粘贴内容</button>
-      <span class="hint" id="sub-info"></span>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>节点</h2>
-    <div class="row">
-      <select class="grow" id="node-select"><option value="auto">自动优选（auto）</option></select>
-      <button class="btn" id="node-apply">切换</button>
-    </div>
-    <table style="margin-top:14px"><thead><tr><th>名称</th><th>协议</th><th>服务器</th></tr></thead><tbody id="node-body"></tbody></table>
-    <p class="hint" id="node-empty" style="display:none">还没有节点，先在上面导入订阅。</p>
-  </section>
-
-  <section class="card">
-    <h2>设置</h2>
-    <div class="grid">
-      <div>
-        <label>面板端口</label>
-        <input id="set-port" type="number" min="1" max="65535">
-      </div>
-      <div>
-        <label>直连 DNS</label>
-        <input id="set-dns-direct">
-      </div>
-      <div>
-        <label>代理 DNS</label>
-        <input id="set-dns-proxy">
-      </div>
-      <div>
-        <label>TUN 网段</label>
-        <input id="set-tun-addr">
+<div class="app">
+  <aside class="side" id="side">
+    <div class="brand"><span class="mark">O</span><span class="bname">opensingbox</span>
+      <button class="collapse" id="collapse" title="收起 / 展开侧栏">‹</button></div>
+    <nav id="nav">
+      <a class="nav on" data-page="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg><span class="tx">概览</span></a>
+      <a class="nav" data-page="sub">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12M8 11l4 4 4-4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg><span class="tx">订阅</span></a>
+      <a class="nav" data-page="nodes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.3 10.9L15.7 7M8.3 13.1L15.7 17"/></svg><span class="tx">节点</span><span class="badge" id="nav-nodes">0</span></a>
+      <a class="nav" data-page="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1A1.7 1.7 0 004.6 8.9a1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg><span class="tx">设置</span></a>
+      <a class="nav" data-page="logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="tx">日志</span></a>
+    </nav>
+    <div class="side-foot">
+      <div class="kf-title"><b>sing-box</b><span>内核</span></div>
+      <div class="kf-row"><span>内核版本</span><b id="f-ver">-</b></div>
+      <div class="kf-row"><span>服务管理</span><b id="f-init">-</b></div>
+      <div class="kf-row"><span>面板端口</span><b id="f-port">-</b></div>
+      <div class="kf-row"><span>节点数</span><b id="f-nodes">0</b></div>
+      <div class="kf-state"><span class="dot" id="f-dot"></span><span id="f-state">读取中…</span></div>
+      <div class="kf-actions">
+        <button class="mini" id="f-restart" title="重启内核">⟳</button>
+        <a class="mini" href="/ui/" target="_blank" rel="noreferrer" title="打开 zashboard">◱</a>
       </div>
     </div>
-    <label class="hint" style="margin-top:8px">改端口后面板会自动重启一次，需要重新打开新地址。</label>
-    <div class="row" style="margin-top:10px"><button class="btn primary" id="set-save">保存设置</button></div>
-    <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
-    <label>修改面板密码（至少 6 位）</label>
-    <div class="row"><input class="grow" id="set-pass" type="password" autocomplete="new-password"><button class="btn" id="pass-save">改密码</button></div>
-  </section>
+  </aside>
 
-  <section class="card">
-    <h2>内核日志</h2>
-    <div class="row"><button class="btn" id="log-refresh">刷新</button><span class="hint" id="log-info"></span></div>
-    <pre id="log" style="margin-top:10px">点刷新读取</pre>
-  </section>
-</main>
+  <main class="main">
+    <div class="top">
+      <div class="tabs" id="tabs">
+        <button class="tab on" data-page="overview">概览</button>
+        <button class="tab" data-page="sub">订阅</button>
+        <button class="tab" data-page="nodes">节点 <i id="tab-nodes">0</i></button>
+        <button class="tab" data-page="settings">设置</button>
+        <button class="tab" data-page="logs">日志</button>
+      </div>
+      <span class="sp"></span>
+      <button class="ico" id="refresh" title="刷新">⟳</button>
+      <a class="ico" href="/ui/" target="_blank" rel="noreferrer" title="zashboard">◱</a>
+      <button class="ico" id="logout" title="退出登录">⎋</button>
+    </div>
+
+    <!-- 概览 -->
+    <section class="page on" id="page-overview">
+      <div class="card">
+        <h2>运行状态 <span class="tag" id="ov-badge">-</span></h2>
+        <div class="grid">
+          <div class="kv"><span>内核版本</span><b id="ov-core">-</b></div>
+          <div class="kv"><span>节点数</span><b id="ov-nodes">0</b></div>
+          <div class="kv"><span>面板端口</span><b id="ov-port">-</b></div>
+          <div class="kv"><span>服务管理</span><b id="ov-init">-</b></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" id="c-start">启动内核</button>
+          <button class="btn" id="c-restart">重启内核</button>
+          <button class="btn danger" id="c-stop">停止内核</button>
+          <span class="hint" id="ov-selected"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>分流概况 <span class="tag">sing-box 运行时</span>
+          <span class="right"><a class="btn ghost" href="/ui/" target="_blank" rel="noreferrer">打开 zashboard</a></span></h2>
+        <div class="grid">
+          <div class="kv"><span>当前策略</span><b id="ov-policy">-</b></div>
+          <div class="kv"><span>TUN 接口</span><b id="ov-tun">opensingbox0</b></div>
+          <div class="kv"><span>本机代理入口</span><b style="font-size:14px">127.0.0.1:7890</b></div>
+          <div class="kv"><span>订阅更新</span><b style="font-size:13px" id="ov-subtime">-</b></div>
+        </div>
+        <p class="hint" style="margin:10px 0 0">实时流量、连接、日志明细在 zashboard 里看；这里只管安装、订阅和内核启停。</p>
+      </div>
+    </section>
+
+    <!-- 订阅 -->
+    <section class="page" id="page-sub">
+      <div class="card">
+        <h2>订阅导入</h2>
+        <label class="f">订阅链接（机场 Clash / 通用订阅都行）</label>
+        <div class="row">
+          <input class="i grow" id="sub-url" placeholder="https://example.com/api/v1/client/subscribe?token=...">
+          <button class="btn primary" id="sub-fetch">拉取并应用</button>
+          <button class="btn" id="sub-update">用上次链接更新</button>
+        </div>
+        <label class="f">或者直接粘贴分享链接（每行一条，也可整段 base64）</label>
+        <textarea class="i" id="sub-text" placeholder="ss://...&#10;vmess://...&#10;vless://..."></textarea>
+        <div class="row" style="margin-top:10px">
+          <button class="btn" id="sub-paste">解析粘贴内容</button>
+          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>当前订阅</h2>
+        <div class="grid">
+          <div class="kv"><span>订阅地址</span><b style="font-size:12.5px;word-break:break-all" id="sub-cur">未设置</b></div>
+          <div class="kv"><span>上次更新</span><b style="font-size:13px" id="sub-time">-</b></div>
+          <div class="kv"><span>节点数</span><b id="sub-nodes">0</b></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 节点 -->
+    <section class="page" id="page-nodes">
+      <div class="card">
+        <h2>节点列表 <span class="tag" id="nodes-count">0</span>
+          <span class="right">
+            <select class="i" id="node-select" style="width:190px"><option value="auto">自动优选（auto）</option></select>
+            <button class="btn primary" id="node-apply">切换</button>
+          </span></h2>
+        <table><thead><tr><th style="width:26px"></th><th>名称</th><th>协议</th><th>服务器</th></tr></thead>
+        <tbody id="node-body"></tbody></table>
+        <p class="hint" id="node-empty" style="display:none;margin:10px 0 0">还没有节点，先去「订阅」导入。</p>
+        <p class="hint" style="margin:10px 0 0">绿点表示当前策略组正在使用该节点；切换优先走 Clash API 热切换，不重启内核。</p>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page" id="page-settings">
+      <div class="card">
+        <h2>基础设置</h2>
+        <div class="grid">
+          <div><label class="f">面板端口</label><input class="i" id="set-port" type="number" min="1" max="65535"></div>
+          <div><label class="f">直连 DNS</label><input class="i" id="set-dns-direct"></div>
+          <div><label class="f">代理 DNS</label><input class="i" id="set-dns-proxy"></div>
+          <div><label class="f">TUN 网段</label><input class="i" id="set-tun-addr"></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" id="set-save">保存设置</button>
+          <span class="hint">改端口后面板会重启一次，要用新端口重新打开</span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>面板密码</h2>
+        <div class="row">
+          <input class="i grow" id="set-pass" type="password" autocomplete="new-password" placeholder="至少 6 位">
+          <button class="btn" id="pass-save">修改密码</button>
+        </div>
+        <p class="hint" style="margin:10px 0 0">改密码后所有已登录会话立即失效。</p>
+      </div>
+    </section>
+
+    <!-- 日志 -->
+    <section class="page" id="page-logs">
+      <div class="card">
+        <h2>内核日志
+          <span class="right"><span class="hint" id="log-info"></span><button class="btn" id="log-refresh">刷新</button></span></h2>
+        <pre id="log">点「刷新」读取</pre>
+      </div>
+    </section>
+  </main>
+</div>
 <div class="toast" id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);
+const $$=s=>Array.from(document.querySelectorAll(s));
 const toast=(m,err)=>{const t=$('#toast');t.textContent=m;t.className='toast show'+(err?' err':'');setTimeout(()=>t.className='toast',2600)};
+
 async function api(path,opt={}){
   opt.headers=Object.assign({'Content-Type':'application/json'},opt.headers||{});
   const r=await fetch(path,opt);
@@ -202,17 +342,48 @@ async function api(path,opt={}){
   if(!r.ok){const e=(body&&body.error)||('HTTP '+r.status);toast(e,true);throw new Error(e)}
   return body;
 }
+
+/* ---------- 路由 ---------- */
+const PAGES=['overview','sub','nodes','settings','logs'];
+function go(page){
+  if(PAGES.indexOf(page)<0)page='overview';
+  $$('.page').forEach(p=>p.classList.toggle('on',p.id==='page-'+page));
+  $$('.nav').forEach(n=>n.classList.toggle('on',n.dataset.page===page));
+  $$('.tab').forEach(t=>t.classList.toggle('on',t.dataset.page===page));
+  if(location.hash!=='#/'+page)history.replaceState(null,'','#/'+page);
+  if(page==='logs')loadLogs().catch(()=>{});
+}
+$$('.nav,.tab').forEach(el=>el.onclick=()=>go(el.dataset.page));
+window.addEventListener('hashchange',()=>go((location.hash||'').replace('#/','')));
+
+/* ---------- 状态 ---------- */
 async function loadStatus(){
   const s=await api('/api/status');
-  const st=$('#state');st.textContent=s.running?'运行中':'已停止';st.className='pill '+(s.running?'on':'off');
-  $('#k-core').textContent=s.core_version||'-';
-  $('#k-nodes').textContent=s.nodes;
-  $('#k-port').textContent=s.panel_port;
-  $('#k-init').textContent=s.init;
+  const state=s.running?'运行中':'已停止';
+  $('#f-state').textContent=state;
+  $('#f-dot').className='dot '+(s.running?'on':'off');
+  $('#f-ver').textContent=s.core_version||'-';
+  $('#f-init').textContent=s.init||'-';
+  $('#f-port').textContent=s.panel_port;
+  $('#f-nodes').textContent=s.nodes;
+  $('#ov-core').textContent=s.core_version||'未运行';
+  $('#ov-nodes').textContent=s.nodes;
+  $('#ov-port').textContent=s.panel_port;
+  $('#ov-init').textContent=s.init||'-';
+  $('#ov-badge').textContent=s.running?'内核运行中':'内核已停止';
+  $('#ov-policy').textContent=s.selected||'auto';
+  $('#ov-subtime').textContent=s.sub_updated||'未更新';
+  $('#ov-selected').textContent='当前选择：'+(s.selected||'auto');
+  $('#tab-nodes').textContent=s.nodes;
+  $('#nav-nodes').textContent=s.nodes;
+  $('#nodes-count').textContent=s.nodes;
+  $('#sub-cur').textContent=s.sub_url||'未设置';
+  $('#sub-time').textContent=s.sub_updated||'-';
+  $('#sub-nodes').textContent=s.nodes;
   if(!$('#sub-url').value)$('#sub-url').value=s.sub_url||'';
-  if(s.sub_updated)$('#sub-info').textContent='上次更新：'+s.sub_updated;
   return s;
 }
+
 async function loadSettings(){
   const s=await api('/api/settings');
   $('#set-port').value=s.panel_port;
@@ -220,42 +391,71 @@ async function loadSettings(){
   $('#set-dns-proxy').value=s.dns.proxy;
   $('#set-tun-addr').value=s.tun.address;
 }
+
 async function loadNodes(){
   const d=await api('/api/nodes');
-  const sel=$('#node-select');sel.innerHTML='<option value="auto">自动优选（auto）</option>';
+  const sel=$('#node-select');
+  sel.innerHTML='<option value="auto">自动优选（auto）</option>';
   const tb=$('#node-body');tb.innerHTML='';
   d.nodes.forEach(n=>{
     const o=document.createElement('option');o.value=n.tag;o.textContent=n.tag;if(n.selected)o.selected=true;sel.appendChild(o);
     const tr=document.createElement('tr');if(n.selected)tr.className='sel';
-    tr.innerHTML='<td></td><td class="mono"></td><td class="mono"></td>';
-    tr.children[0].textContent=n.tag;tr.children[1].textContent=n.type;tr.children[2].textContent=n.server;
-    tb.appendChild(tr);
+    const td0=document.createElement('td');
+    const dot=document.createElement('span');dot.className='dot '+(n.selected?'on':'');td0.appendChild(dot);
+    const nm=document.createElement('div');nm.className='nm';
+    const sp=document.createElement('span');sp.textContent=n.tag;
+    nm.appendChild(sp);
+    const td1=document.createElement('td');td1.appendChild(nm);
+    const td2=document.createElement('td');td2.className='mono';td2.textContent=n.type;
+    const td3=document.createElement('td');td3.className='mono';td3.textContent=n.server;
+    tr.append(td0,td1,td2,td3);tb.appendChild(tr);
   });
-  if(d.selected==='auto')sel.value='auto';
+  if(d.selected==='auto'||!d.selected)sel.value='auto';
   $('#node-empty').style.display=d.nodes.length?'none':'block';
+  $('#nodes-count').textContent=d.nodes.length;
+  $('#tab-nodes').textContent=d.nodes.length;
+  $('#nav-nodes').textContent=d.nodes.length;
 }
-$('#c-start').onclick=async()=>{await api('/api/core/start',{method:'POST'});toast('内核已启动');loadStatus()};
-$('#c-restart').onclick=async()=>{await api('/api/core/restart',{method:'POST'});toast('内核已重启');loadStatus()};
-$('#c-stop').onclick=async()=>{if(!confirm('停止内核后整机代理会中断，继续？'))return;await api('/api/core/stop',{method:'POST'});toast('内核已停止');loadStatus()};
+
+async function loadLogs(){
+  const d=await api('/api/logs?lines=300');
+  $('#log').textContent=d.log||'（暂无日志）';
+  $('#log-info').textContent='更新于 '+new Date().toLocaleTimeString();
+}
+
+/* ---------- 交互 ---------- */
+$('#refresh').onclick=()=>{loadStatus().catch(()=>{});loadNodes().catch(()=>{});toast('已刷新')};
+$('#f-restart').onclick=async()=>{await api('/api/core/restart',{method:'POST'});toast('内核已重启');loadStatus().catch(()=>{})};
+$('#c-start').onclick=async()=>{await api('/api/core/start',{method:'POST'});toast('内核已启动');loadStatus().catch(()=>{})};
+$('#c-restart').onclick=async()=>{await api('/api/core/restart',{method:'POST'});toast('内核已重启');loadStatus().catch(()=>{})};
+$('#c-stop').onclick=async()=>{if(!confirm('停止内核后整机代理会中断，继续？'))return;await api('/api/core/stop',{method:'POST'});toast('内核已停止');loadStatus().catch(()=>{})};
 $('#sub-fetch').onclick=async()=>{
   const url=$('#sub-url').value.trim();if(!url)return toast('先填订阅链接',true);
   toast('正在拉取订阅…');
   const r=await api('/api/sub',{method:'POST',body:JSON.stringify({url})});
   toast('导入 '+r.added+' 个节点'+(r.skipped?'，跳过 '+r.skipped:''));
   if(r.warn)setTimeout(()=>toast(r.warn,true),1200);
-  loadStatus();loadNodes();
+  loadStatus().catch(()=>{});loadNodes().catch(()=>{});
+};
+$('#sub-update').onclick=async()=>{
+  toast('正在更新订阅…');
+  const r=await api('/api/sub',{method:'POST',body:JSON.stringify({update:true})});
+  toast('已更新 '+r.added+' 个节点');
+  if(r.warn)setTimeout(()=>toast(r.warn,true),1200);
+  loadStatus().catch(()=>{});loadNodes().catch(()=>{});
 };
 $('#sub-paste').onclick=async()=>{
   const text=$('#sub-text').value.trim();if(!text)return toast('先粘贴内容',true);
   const r=await api('/api/sub',{method:'POST',body:JSON.stringify({text})});
   toast('导入 '+r.added+' 个节点'+(r.skipped?'，跳过 '+r.skipped:''));
   if(r.warn)setTimeout(()=>toast(r.warn,true),1200);
-  loadStatus();loadNodes();
+  loadStatus().catch(()=>{});loadNodes().catch(()=>{});
 };
 $('#node-apply').onclick=async()=>{
   const tag=$('#node-select').value;
-  await api('/api/nodes/select',{method:'POST',body:JSON.stringify({tag})});
-  toast('已切换到 '+tag);loadNodes();loadStatus();
+  const r=await api('/api/nodes/select',{method:'POST',body:JSON.stringify({tag})});
+  toast('已切换到 '+tag+(r.live?'（热切换）':'（已重启内核）'));
+  loadNodes().catch(()=>{});loadStatus().catch(()=>{});
 };
 $('#set-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({
@@ -272,12 +472,14 @@ $('#pass-save').onclick=async()=>{
   await api('/api/password',{method:'POST',body:JSON.stringify({new:v})});
   toast('密码已更新');$('#set-pass').value='';
 };
-$('#log-refresh').onclick=async()=>{
-  const d=await api('/api/logs?lines=200');
-  $('#log').textContent=d.log||'（暂无日志）';
-  $('#log-info').textContent='更新于 '+new Date().toLocaleTimeString();
-};
+$('#log-refresh').onclick=()=>loadLogs().catch(()=>{});
 $('#logout').onclick=async()=>{await api('/api/logout',{method:'POST'});location.href='/login'};
-loadStatus().catch(()=>{});loadSettings().catch(()=>{});loadNodes().catch(()=>{});
+$('#collapse').onclick=()=>{const s=$('#side');s.classList.toggle('mini-mode');$('#collapse').textContent=s.classList.contains('mini-mode')?'›':'‹'};
+
+/* ---------- 启动 ---------- */
+go((location.hash||'').replace('#/','')||'overview');
+loadStatus().catch(()=>{});
+loadSettings().catch(()=>{});
+loadNodes().catch(()=>{});
 setInterval(()=>loadStatus().catch(()=>{}),10000);
 </script></body></html>`
