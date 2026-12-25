@@ -39,10 +39,22 @@
 
 ## 安装
 
+> **前提：仓库里得先有一个 Release**（比如 `v0.1.0`）。安装脚本的面板二进制是从
+> `releases/latest/download/opensingbox-linux-<arch>` 取的，打一次标签才有。
+> 还没发布时，先 `go build` 出二进制，再用下面的 `--panel-file` 离线安装。
+
 SSH 以 root 登录后执行：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
+```
+
+第一次发布 Release（打 `v*` 标签即触发 Actions 自动构建并上传二进制）：
+
+```sh
+git clone https://github.com/qgao9957/opensingbox.git
+cd opensingbox
+git tag v0.1.0 && git push origin v0.1.0
 ```
 
 指定端口（默认 2080）：
