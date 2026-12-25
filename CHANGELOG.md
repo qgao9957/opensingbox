@@ -2,6 +2,34 @@
 
 ## 未发布
 
+**代理模式**
+
+- 新增三种代理模式：规则代理 `rule`（默认）、全局代理 `global`、直连 `direct`。
+  面板概览页分段按钮、设置页下拉、命令行 `opensingbox mode <rule|global|direct>` 三处都能切。
+- 模式由配置表达而不是内核自带开关：sing-box 侧控制 `route.final`、是否加载 `geosite-cn/geoip-cn` 规则集、
+  DNS 走 `dns-proxy` 还是 `dns-direct`；mihomo 侧控制 `rules` 是 `GEOSITE,cn` + `GEOIP,CN` + `MATCH,proxy`
+  还是私网直连后 `MATCH,proxy` / `MATCH,DIRECT`。因此两个内核行为一致。
+- 切模式先渲染再校验（`sing-box check` / `mihomo -t`），通过才重启内核；`--no-restart` 可只改配置。
+- `settings.json` 新增 `mode` 字段，老配置缺字段时按 `rule` 处理；`opensingbox status` 会显示当前模式。
+
+**订阅合并与对外订阅**
+
+- `settings.json` 新增 `subs`（订阅源数组）与 `sub_token`；旧的单条 `sub_url` 首次加载时自动迁移成一条订阅源。
+- 新增 `opensingbox sub add|list|merge|url`：一条命令管多源，`sub merge` 会拉取全部启用源、合并、去重、
+  重新渲染并重启内核；`sub url` 打印对外订阅地址。
+- 新增 `internal/sub/export.go`：把解析后的节点反向序列化成分享链接（ss / vmess / vless 含 REALITY /
+  trojan / hysteria2 / tuic / naive / socks / http），`ExportText` 输出整体 base64 的通用订阅。
+  `Merge` 按「源名前缀 + 内容去重 + 重名加序号」合并，同协议同端口同凭据的重复节点只留一条。
+- 新增 `internal/core/provider.go`：`RenderClashProvider` 生成只含 `proxies` + `proxy-groups` 的 Clash 订阅片段。
+- 面板订阅页新增「订阅源合并」卡片（加源 / 停用 / 删除 / 全部拉取并合并）和「对外订阅地址」卡片
+  （通用 base64、Clash 片段、重置口令、一键复制）。
+- 新增公开接口 `GET /sub/<token>`：默认出 base64 通用订阅，`?target=clash` 出 Clash 片段，
+  `?target=links` 出明文链接；口令错一律 404，响应带 `Profile-Update-Interval: 24` 与 `Cache-Control: no-store`。
+- 新增 `GET/POST /api/subs`：列源、加源、删源、启停、合并、重置口令。
+- 修掉导出链接的 userinfo 转义问题：`tuic` / `naive` / `http` 的用户名密码改用 `url.UserPassword`，
+  不再把分隔用的冒号编码成 `%3A`；`socks` 按客户端惯例改成 `base64(user:pass)`。
+  四种导出结果都能被自己的解析器读回去。
+
 **双内核**
 
 - 新增 mihomo 内核支持（MetaCubeX 官方发行版，v1.19.x）。安装脚本同时下载 `bin/sing-box` 与 `bin/mihomo`，
@@ -9,7 +37,7 @@
 - 服务不再直接 exec 内核，改为 `opensingbox core run`：按 `settings.json` 的 `core` 渲染配置、选二进制、
   看护子进程（日志追加 `logs/core.log`，PID 写 `data/core.pid`，转发 SIGTERM/INT/QUIT/HUP）。切内核不用改 service 文件。
 - 新增 `opensingbox core use|switch <sing-box|mihomo>`、`opensingbox core status`；`status` 会显示当前内核、
-  节点总数与"只有 mihomo 能用"的节点数。
+  节点总数与“只有 mihomo 能用”的节点数。
 - mihomo 配置自动生成到 `data/mihomo.yaml`：TUN + fake-ip + `respect-rules`、混合端口 7890、
   外部控制器 `127.0.0.1:9090`、`proxy`（select）+ `auto`（url-test）策略组，
   局域网 / `.lan` / `.local` / `.home.arpa` 直连，`GEOSITE,cn` + `GEOIP,CN` 直连，其余走代理。
@@ -26,9 +54,10 @@
 
 **面板**
 
-- 概览「运行状态」卡片新增内核下拉 + 「切换内核」按钮；设置页新增「当前内核」；侧栏标题改为 `sing-box / mihomo 内核`。
-- `/api/status` 新增 `core`、`cores[]`（实测二进制是否存在）、`nodes_mihomo`；`/api/settings` 支持读写的 `core` 字段，
-  切换前校验目标二进制存在，切换后自动重新生成配置、校验并重启内核。
+- 概览「运行状态」卡片新增内核下拉 + 「切换内核」按钮，以及「代理模式」三个分段按钮；
+  设置页新增「当前内核」与「代理模式」；侧栏常驻信息里多了「代理模式」一行。
+- `/api/status` 新增 `core`、`cores[]`（实测二进制是否存在）、`nodes_mihomo`、`mode`/`mode_label`/`modes`、`subs`、`sub_path`；
+  `/api/settings` 支持读写的 `core` 与 `mode` 字段，切换前校验目标二进制存在，切换后自动重新生成配置、校验并重启内核。
 - `/api/config`、`/api/nodes/select`、`/api/core/*` 全部按当前内核分派（配置路径、内容类型、校验方式）。
 - 选节点时如果只有保存成功、内核没重启（比如服务没装），从 500 改成 200 + 提示，不再当成失败。
 
@@ -37,6 +66,9 @@
 - 新增 `internal/core/mihomo_test.go`：sing-box 跳过 naive、mihomo 保留 naive 与策略组顺序、无节点兜底直连、
   内核分派渲染、YAML 编码器输出。
 - `internal/sub/sub_test.go` 补 `naive+https` / `naive+quic` / 账号密码 URL 解码用例。
+- 新增 `internal/sub/export_test.go`：导出再解析的 round-trip、naive / tuic 链接前缀、
+  合并时的源名前缀与内容去重、重名加序号。
+- 新增 `internal/core/mode_test.go`：三种代理模式在 sing-box / mihomo 两侧生成的 final、规则集与 DNS 分支。
 
 ## v0.1.0
 

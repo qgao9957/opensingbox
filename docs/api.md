@@ -16,9 +16,9 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（只有 mihomo 能用的节点数） |
-| GET | `/api/settings` | 当前内核 `core`、端口、订阅链接、DNS、TUN |
-| PUT | `/api/settings` | 改 `core` / 端口 / DNS / TUN；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
+| GET | `/api/status` | 内核是否在跑、内核版本、面板端口、节点数、订阅时间、服务管理类型；另有 `core`（当前内核）、`cores`（每个内核的 `{name,installed}`）、`nodes_mihomo`（只有 mihomo 能用的节点数）、`mode` / `mode_label` / `modes`（代理模式）、`subs`（订阅源数量）、`sub_path` |
+| GET | `/api/settings` | 当前内核 `core`、代理模式 `mode`、端口、订阅链接、DNS、TUN |
+| PUT | `/api/settings` | 改 `core` / `mode` / 端口 / DNS / TUN；改 `mode` 会重新渲染、校验并重启内核，响应带 `mode`、`mode_label`、`mode_changed`；改内核会重新渲染配置、校验并重启内核，响应带 `core`、`core_changed`、`warn`；目标内核二进制不存在返回 `400`；改端口会在 600ms 后重启面板服务 |
 
 ## 订阅与节点
 
@@ -28,8 +28,24 @@
 | GET | `/api/nodes` | 节点列表与当前选择；每项含 `usable`（当前内核能否用）与 `requires`（例如 `"mihomo"`），响应含 `core` |
 | POST | `/api/nodes/select` | `{"tag":"..."}`；先走 Clash API 热切换，失败再改配置重启。选择已落库但生效失败时返回 `200` + `warn` |
 
-`/api/sub` 返回 `{"ok":true,"added":N,"skipped":M,"errors":[...]}`；一个节点都解析不出来时返回 `400`，
-不会覆盖已有订阅。
+`/api/sub` 返回 `{"ok":true,"added":N,"skipped":M,"errors":[...]}`（`added` 是本次新增的节点数）；
+一个节点都解析不出来时返回 `400`，不会覆盖已有订阅。
+
+## 订阅源与对外订阅
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/subs` | 订阅源列表 `sources[{id,name,url,count,updated,disabled}]`、`token`、`path`（`/sub/<token>`）、`lan`（拼好的局域网基址）、`nodes`、`updated`；首次调用会自动生成 `sub_token` 并保存 |
+| POST | `/api/subs` | `{"action":"add","name":"机场A","url":"https://..."}` 加源；`{"action":"del","id":"..."}` 删源；`{"action":"toggle","id":"..."}` 启停；`{"action":"merge"}` 拉取全部启用源并合并；`{"action":"reset_token"}` 重置订阅口令 |
+| GET | `/sub/<token>` | 公开订阅入口，不需要登录。默认输出整体 base64 的链接列表；`?target=clash` 输出 Clash / mihomo 片段（`proxies` + `proxy-groups`）；`?target=links` 输出明文分享链接。口令不匹配返回 404 |
+
+`merge` 返回 `{"ok":true,"added":N,"sources":[{id,name,count,naive,updated}],"errors":[...],"nodes":N,"updated":"...","warn":"..."}`；
+合并后节点写入 `settings.json` 的 `nodes`、`selected` 回 `auto`，随后重新渲染配置、校验并重启内核
+（无服务管理时 `warn` 里说明原因，节点与配置仍然落盘）。
+
+合并规则：节点名加「源名-」前缀；同协议 + 同服务器 + 同端口 + 同凭据的重复节点只留一条；重名不同节点加 `-2`、`-3`。
+
+对外订阅响应头固定带 `Cache-Control: no-store` 与 `Profile-Update-Interval: 24`。
 
 ## 内核
 
@@ -39,6 +55,17 @@
 
 naive 节点（`naive` / `naive+https` / `naive+quic`）只能跑在 mihomo 上；选 sing-box 时它们会被跳过，
 `/api/nodes` 里 `usable=false`、`requires="mihomo"`。
+
+## 代理模式
+
+`mode` 取值 `rule`（默认）/ `global` / `direct`，也接受别名 `global-proxy`、`all`、`none`、`off`、`bypass`
+和中文「规则 / 全局 / 直连」。
+
+| 模式 | sing-box | mihomo |
+| --- | --- | --- |
+| rule | `route.final=proxy`，加载 `geosite-cn` / `geoip-cn` 规则集走直连 | `GEOSITE,cn,DIRECT` + `GEOIP,CN,DIRECT` + `MATCH,proxy` |
+| global | `route.final=proxy`，不加载规则集 | 私网直连后 `MATCH,proxy` |
+| direct | `route.final=direct`，DNS 全走 `dns-direct` | `MATCH,DIRECT` |
 
 ## 配置与内核
 
@@ -67,6 +94,7 @@ naive 节点（`naive` / `naive+https` / `naive+quic`）只能跑在 mihomo 上�
 | `/admin` | 自带控制台（左侧导航：概览 / 订阅 / 节点 / 设置 / 日志） |
 | `/ui/` | zashboard 官方前端（静态文件在 `/opt/opensingbox/panel/web`） |
 | `/login` | 登录 / 首次设置密码 |
+| `/sub/<token>` | 对外的订阅地址（不需要登录，给其它客户端用） |
 
 ## 为什么用 Cookie 而不是 Token
 
