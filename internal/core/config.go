@@ -67,6 +67,13 @@ func Build(s *store.Settings) (map[string]any, error) {
 		map[string]any{"type": "block", "tag": "block"},
 	)
 
+	// 代理模式：直接决定路由的落点与是否启用国内直连规则
+	mode := store.NormalizeMode(s.Mode)
+	routeFinal := final
+	if mode == store.ModeDirect {
+		routeFinal = "direct"
+	}
+
 	tunAddress := s.TUN.Address
 	if tunAddress == "" {
 		tunAddress = "172.19.0.1/30"
@@ -89,6 +96,32 @@ func Build(s *store.Settings) (map[string]any, error) {
 		dnsProxy = "https://1.1.1.1/dns-query"
 	}
 
+	dnsRules := make([]any, 0, 2)
+	if mode == store.ModeRule {
+		dnsRules = append(dnsRules, map[string]any{"rule_set": []string{"geosite-cn"}, "server": "dns-direct"})
+	}
+	// 局域网名字和反向解析交给直连 DNS，不要送去代理 DNS
+	dnsRules = append(dnsRules, map[string]any{
+		"domain_suffix": []string{".lan", ".local", ".home.arpa", ".arpa", ".internal"},
+		"server":        "dns-direct",
+	})
+	dnsFinal := "dns-proxy"
+	if mode == store.ModeDirect {
+		dnsFinal = "dns-direct"
+	}
+
+	routeRules := []any{
+		map[string]any{"action": "sniff"},
+		map[string]any{"protocol": "dns", "action": "hijack-dns"},
+		map[string]any{"ip_is_private": true, "outbound": "direct"},
+	}
+	if mode == store.ModeRule {
+		routeRules = append(routeRules,
+			map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": "direct"},
+			map[string]any{"rule_set": []string{"geoip-cn"}, "outbound": "direct"},
+		)
+	}
+
 	cfg := map[string]any{
 		"log": map[string]any{
 			"level":     "info",
@@ -100,15 +133,8 @@ func Build(s *store.Settings) (map[string]any, error) {
 				dnsServer("dns-direct", dnsDirect, "direct"),
 				dnsServer("dns-proxy", dnsProxy, proxyDetour(final)),
 			},
-			"rules": []any{
-				map[string]any{"rule_set": []string{"geosite-cn"}, "server": "dns-direct"},
-				// 局域网名字和反向解析交给直连 DNS，不要送去代理 DNS
-				map[string]any{
-					"domain_suffix": []string{".lan", ".local", ".home.arpa", ".arpa", ".internal"},
-					"server":        "dns-direct",
-				},
-			},
-			"final":    "dns-proxy",
+			"rules":    dnsRules,
+			"final":    dnsFinal,
 			"strategy": "prefer_ipv4",
 		},
 		"inbounds": []any{
@@ -131,22 +157,17 @@ func Build(s *store.Settings) (map[string]any, error) {
 		},
 		"outbounds": outbounds,
 		"route": map[string]any{
-			"rules": []any{
-				map[string]any{"action": "sniff"},
-				map[string]any{"protocol": "dns", "action": "hijack-dns"},
-				map[string]any{"ip_is_private": true, "outbound": "direct"},
-				map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": "direct"},
-				map[string]any{"rule_set": []string{"geoip-cn"}, "outbound": "direct"},
-			},
-			"rule_set":                ruleSets(),
-			"final":                   final,
+			"rules":                   routeRules,
+			"rule_set":                routeRuleSets(mode),
+			"final":                   routeFinal,
 			"auto_detect_interface":   true,
 			"default_domain_resolver": "dns-direct",
 		},
 		"experimental": map[string]any{
 			"clash_api": map[string]any{
 				"external_controller": ClashAPI,
-				"default_mode":        "rule",
+				// 恒为 rule：三种代理模式都用规则表达，避免 clash 的 global 模式绕开 proxy 组
+				"default_mode": "rule",
 			},
 			"cache_file": map[string]any{
 				"enabled": true,
@@ -155,6 +176,14 @@ func Build(s *store.Settings) (map[string]any, error) {
 		},
 	}
 	return cfg, nil
+}
+
+// routeRuleSets 只在规则模式下加载国内规则集，全局/直连模式不必白下载。
+func routeRuleSets(mode string) []any {
+	if store.NormalizeMode(mode) != store.ModeRule {
+		return []any{}
+	}
+	return ruleSets()
 }
 
 func proxyDetour(final string) string {
