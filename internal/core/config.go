@@ -25,11 +25,12 @@ var RuleSet = struct {
 }
 
 // Build 生成完整的 sing-box 配置。
+// naive 节点会被跳过：sing-box 官方发行版缺 libcronet，写进去内核直接起不来。
 func Build(s *store.Settings) (map[string]any, error) {
 	nodes := make([]any, 0, len(s.Nodes))
 	nodeTags := make([]string, 0, len(s.Nodes))
 	for _, n := range s.Nodes {
-		if n.Tag == "" || n.Outbound == nil {
+		if n.Tag == "" || n.Outbound == nil || n.NeedsMihomo() {
 			continue
 		}
 		obj := map[string]any{}
@@ -265,7 +266,7 @@ func ruleSets() []any {
 	return out
 }
 
-// Render 把配置序列化成带缩进的 JSON。
+// Render 把 sing-box 配置序列化成带缩进的 JSON。
 func Render(s *store.Settings) ([]byte, error) {
 	cfg, err := Build(s)
 	if err != nil {
@@ -274,24 +275,40 @@ func Render(s *store.Settings) ([]byte, error) {
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
-// WriteConfig 生成并原子写入配置文件。
+// WriteConfig 按设置里选的内核生成并原子写入对应配置文件，
+// 另一个内核的旧配置保留着，切回去不用重新生成。
 func WriteConfig(s *store.Settings) error {
+	kind := store.NormalizeCore(s.Core)
+	if kind == store.CoreMihomo {
+		b, _, err := RenderMihomo(s)
+		if err != nil {
+			return err
+		}
+		return writeFileAtomic(store.MihomoConfigPath(), b)
+	}
 	b, err := Render(s)
 	if err != nil {
 		return err
 	}
+	return writeFileAtomic(store.ConfigPath(), b)
+}
+
+func writeFileAtomic(path string, b []byte) error {
 	if err := os.MkdirAll(store.DataDir(), 0o755); err != nil {
 		return err
 	}
-	tmp := store.ConfigPath() + ".tmp"
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, store.ConfigPath())
+	return os.Rename(tmp, path)
 }
 
-// Check 用内核自带的 check 子命令校验配置文件。
+// Check 用内核自带的校验子命令检查配置文件；按扩展名判断文件属于哪个内核。
 func Check(path string) error {
+	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
+		return CheckMihomo(path)
+	}
 	bin := store.CorePath()
 	if _, err := os.Stat(bin); err != nil {
 		return fmt.Errorf("找不到内核 %s，请先运行安装脚本", bin)
@@ -301,4 +318,18 @@ func Check(path string) error {
 		return fmt.Errorf("配置校验失败：%s", strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// ConfigPathFor 返回当前选中内核的配置文件路径。
+func ConfigPathFor(s *store.Settings) string {
+	return store.ConfigPathFor(s.Core)
+}
+
+// RenderFor 生成当前选中内核的配置文本（sing-box 是 JSON，mihomo 是 YAML）。
+func RenderFor(s *store.Settings) ([]byte, error) {
+	if store.NormalizeCore(s.Core) == store.CoreMihomo {
+		b, _, err := RenderMihomo(s)
+		return b, err
+	}
+	return Render(s)
 }
