@@ -1,5 +1,43 @@
 # 变更记录
 
+## 未发布
+
+**双内核**
+
+- 新增 mihomo 内核支持（MetaCubeX 官方发行版，v1.19.x）。安装脚本同时下载 `bin/sing-box` 与 `bin/mihomo`，
+  `--core mihomo` 可指定默认内核，`--mihomo-file` 支持离线，`OPENSINGBOX_WITH_MIHOMO=0` 可只装 sing-box。
+- 服务不再直接 exec 内核，改为 `opensingbox core run`：按 `settings.json` 的 `core` 渲染配置、选二进制、
+  看护子进程（日志追加 `logs/core.log`，PID 写 `data/core.pid`，转发 SIGTERM/INT/QUIT/HUP）。切内核不用改 service 文件。
+- 新增 `opensingbox core use|switch <sing-box|mihomo>`、`opensingbox core status`；`status` 会显示当前内核、
+  节点总数与"只有 mihomo 能用"的节点数。
+- mihomo 配置自动生成到 `data/mihomo.yaml`：TUN + fake-ip + `respect-rules`、混合端口 7890、
+  外部控制器 `127.0.0.1:9090`、`proxy`（select）+ `auto`（url-test）策略组，
+  局域网 / `.lan` / `.local` / `.home.arpa` 直连，`GEOSITE,cn` + `GEOIP,CN` 直连，其余走代理。
+- 新增极简 YAML 输出器（纯标准库，保序），不引入第三方依赖。
+- 节点转换覆盖 ss（含 obfs / v2ray-plugin）、vmess（ws/grpc/h2/httpupgrade + tls）、vless（含 REALITY / flow）、
+  trojan、hysteria2（含 obfs）、tuic、socks5、http、naive。
+
+**naive 协议**
+
+- 订阅解析新增 `naive://` / `naive+https://` / `naive+quic://`，支持 `user:pass@host:port`、`sni`、`insecure`。
+- naive 只有 mihomo 内核能跑（sing-box 官方二进制缺 libcronet，`type: naive` 出站会 FATAL）；
+  sing-box 渲染时自动跳过这些节点并在导入/状态里提示，mihomo 渲染时保留并参与策略组。
+- 面板 `/api/nodes` 每项新增 `usable` 与 `requires:"mihomo"`，节点表显示「需 mihomo」标记。
+
+**面板**
+
+- 概览「运行状态」卡片新增内核下拉 + 「切换内核」按钮；设置页新增「当前内核」；侧栏标题改为 `sing-box / mihomo 内核`。
+- `/api/status` 新增 `core`、`cores[]`（实测二进制是否存在）、`nodes_mihomo`；`/api/settings` 支持读写的 `core` 字段，
+  切换前校验目标二进制存在，切换后自动重新生成配置、校验并重启内核。
+- `/api/config`、`/api/nodes/select`、`/api/core/*` 全部按当前内核分派（配置路径、内容类型、校验方式）。
+- 选节点时如果只有保存成功、内核没重启（比如服务没装），从 500 改成 200 + 提示，不再当成失败。
+
+**测试**
+
+- 新增 `internal/core/mihomo_test.go`：sing-box 跳过 naive、mihomo 保留 naive 与策略组顺序、无节点兜底直连、
+  内核分派渲染、YAML 编码器输出。
+- `internal/sub/sub_test.go` 补 `naive+https` / `naive+quic` / 账号密码 URL 解码用例。
+
 ## v0.1.0
 
 首个可用版本：把 sing-box 变成「装完就能用」的路由器端透明代理。
