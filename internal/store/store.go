@@ -23,6 +23,25 @@ const DefaultRoot = "/opt/opensingbox"
 // DefaultPanelPort 是新装时的默认面板端口。
 const DefaultPanelPort = 3323
 
+// 支持的内核。
+const (
+	CoreSingBox = "sing-box"
+	CoreMihomo  = "mihomo"
+)
+
+// Cores 是面板里可以选的内核，顺序即下拉框顺序。
+var Cores = []string{CoreSingBox, CoreMihomo}
+
+// NormalizeCore 把设置里的内核名规整成合法值，未知值回落到 sing-box。
+func NormalizeCore(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case CoreMihomo:
+		return CoreMihomo
+	default:
+		return CoreSingBox
+	}
+}
+
 // Nodes 目录结构。
 func Root() string {
 	if v := os.Getenv("OPENSINGBOX_ROOT"); v != "" {
@@ -40,6 +59,31 @@ func ConfigPath() string   { return filepath.Join(DataDir(), "sing-box.json") }
 func SettingsPath() string { return filepath.Join(DataDir(), "settings.json") }
 func CoreLogPath() string  { return filepath.Join(LogDir(), "core.log") }
 func PanelLogPath() string { return filepath.Join(LogDir(), "panel.log") }
+
+// MihomoPath 是 mihomo 内核二进制。
+func MihomoPath() string { return filepath.Join(BinDir(), "mihomo") }
+
+// MihomoConfigPath 是 mihomo 的 YAML 配置。
+func MihomoConfigPath() string { return filepath.Join(DataDir(), "mihomo.yaml") }
+
+// MihomoDataDir 是 mihomo 的工作目录（缓存、GeoIP 数据库、订阅提供者）。
+func MihomoDataDir() string { return filepath.Join(DataDir(), "mihomo") }
+
+// BinPathFor 返回指定内核的二进制路径。
+func BinPathFor(kind string) string {
+	if NormalizeCore(kind) == CoreMihomo {
+		return MihomoPath()
+	}
+	return CorePath()
+}
+
+// ConfigPathFor 返回指定内核的配置文件路径。
+func ConfigPathFor(kind string) string {
+	if NormalizeCore(kind) == CoreMihomo {
+		return MihomoConfigPath()
+	}
+	return ConfigPath()
+}
 
 // TUN 是 TUN 入站的参数。
 type TUN struct {
@@ -60,6 +104,12 @@ type Node struct {
 	Type     string         `json:"type"`
 	Server   string         `json:"server"`
 	Outbound map[string]any `json:"outbound"`
+}
+
+// NeedsMihomo 表示这个节点只有 mihomo 内核能用：
+// sing-box 官方发行版没有 naive 出站所需的 libcronet，写进配置会让内核直接起不来。
+func (n Node) NeedsMihomo() bool {
+	return strings.EqualFold(n.Type, "naive")
 }
 
 // Settings 是面板数据目录里的全部可管理状态。
