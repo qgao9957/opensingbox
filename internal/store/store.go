@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -40,6 +41,64 @@ func NormalizeCore(v string) string {
 	default:
 		return CoreSingBox
 	}
+}
+
+// 代理模式。
+const (
+	ModeRule   = "rule"   // 规则：国内直连，其余走代理
+	ModeGlobal = "global" // 全局：除局域网外全走代理
+	ModeDirect = "direct" // 直连：不代理
+)
+
+// Modes 是面板里可以选的代理模式，顺序即界面顺序。
+var Modes = []string{ModeRule, ModeGlobal, ModeDirect}
+
+// ModeLabel 返回模式的中文名。
+func ModeLabel(v string) string {
+	switch NormalizeMode(v) {
+	case ModeGlobal:
+		return "全局代理"
+	case ModeDirect:
+		return "直连"
+	default:
+		return "规则代理"
+	}
+}
+
+// NormalizeMode 把设置里的模式规整成合法值，未知值回落到规则代理。
+func NormalizeMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case ModeGlobal, "global-proxy", "globalproxy", "all":
+		return ModeGlobal
+	case ModeDirect, "none", "off", "bypass":
+		return ModeDirect
+	default:
+		return ModeRule
+	}
+}
+
+// LanIP 取本机对外出口地址，用来拼给其它设备用的访问地址。
+func LanIP() string {
+	conn, err := net.Dial("udp", "1.1.1.1:80")
+	if err != nil {
+		return "127.0.0.1"
+	}
+	defer conn.Close()
+	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok && addr.IP != nil {
+		return addr.IP.String()
+	}
+	return "127.0.0.1"
+}
+
+// ValidMode 判断输入是不是可识别的模式名（用于命令行报错，避免拼错就静默变回规则）。
+func ValidMode(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case ModeRule, ModeGlobal, ModeDirect,
+		"global-proxy", "globalproxy", "all", "none", "off", "bypass",
+		"规则", "全局", "直连":
+		return true
+	}
+	return false
 }
 
 // Nodes 目录结构。
@@ -112,19 +171,33 @@ func (n Node) NeedsMihomo() bool {
 	return strings.EqualFold(n.Type, "naive")
 }
 
+// SubSource 是一条被合并的订阅源。
+// 用 Disabled 而不是 Enabled，是为了让老设置文件里缺这个字段时默认是“启用”。
+type SubSource struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	Updated  string `json:"updated"`
+	Count    int    `json:"count"`
+	Disabled bool   `json:"disabled"`
+}
+
 // Settings 是面板数据目录里的全部可管理状态。
 type Settings struct {
-	Version      int    `json:"version"`
-	PanelPort    int    `json:"panel_port"`
-	PasswordHash string `json:"password_hash"`
-	PasswordSalt string `json:"password_salt"`
-	Core         string `json:"core"`
-	SubURL       string `json:"sub_url"`
-	SubUpdated   string `json:"sub_updated"`
-	Selected     string `json:"selected"`
-	Nodes        []Node `json:"nodes"`
-	DNS          DNS    `json:"dns"`
-	TUN          TUN    `json:"tun"`
+	Version      int         `json:"version"`
+	PanelPort    int         `json:"panel_port"`
+	PasswordHash string      `json:"password_hash"`
+	PasswordSalt string      `json:"password_salt"`
+	Core         string      `json:"core"`
+	Mode         string      `json:"mode"`
+	SubURL       string      `json:"sub_url"`
+	Subs         []SubSource `json:"subs"`
+	SubToken     string      `json:"sub_token"`
+	SubUpdated   string      `json:"sub_updated"`
+	Selected     string      `json:"selected"`
+	Nodes        []Node      `json:"nodes"`
+	DNS          DNS         `json:"dns"`
+	TUN          TUN         `json:"tun"`
 }
 
 // Default 返回一份可以立即运行的默认设置。
@@ -133,6 +206,7 @@ func Default() *Settings {
 		Version:   1,
 		PanelPort: DefaultPanelPort,
 		Core:      "sing-box",
+		Mode:      ModeRule,
 		Nodes:     []Node{},
 		DNS:       DNS{Direct: "223.5.5.5", Proxy: "https://1.1.1.1/dns-query"},
 		TUN:       TUN{Address: "172.19.0.1/30", Stack: "gvisor", MTU: 9000},
@@ -155,7 +229,84 @@ func Load() (*Settings, error) {
 	if s.PanelPort == 0 {
 		s.PanelPort = DefaultPanelPort
 	}
+	s.Core = NormalizeCore(s.Core)
+	s.Mode = NormalizeMode(s.Mode)
+	// 老版本只有一个 sub_url：升级后当成第一条订阅源，方便直接在面板里继续加源合并
+	if len(s.Subs) == 0 && strings.TrimSpace(s.SubURL) != "" {
+		s.Subs = []SubSource{{ID: "legacy", Name: "默认订阅", URL: strings.TrimSpace(s.SubURL), Updated: s.SubUpdated}}
+	}
 	return s, nil
+}
+
+// EnabledSubs 返回启用中的订阅源。
+func (s *Settings) EnabledSubs() []SubSource {
+	out := make([]SubSource, 0, len(s.Subs))
+	for _, sub := range s.Subs {
+		if !sub.Disabled && strings.TrimSpace(sub.URL) != "" {
+			out = append(out, sub)
+		}
+	}
+	return out
+}
+
+// FindSub 按 id 找订阅源。
+func (s *Settings) FindSub(id string) *SubSource {
+	for i := range s.Subs {
+		if s.Subs[i].ID == id {
+			return &s.Subs[i]
+		}
+	}
+	return nil
+}
+
+// AddSub 追加一条订阅源，返回新条目（id 自动生成）。
+func (s *Settings) AddSub(name, url string) SubSource {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fmt.Sprintf("订阅 %d", len(s.Subs)+1)
+	}
+	src := SubSource{ID: newID(), Name: name, URL: strings.TrimSpace(url)}
+	s.Subs = append(s.Subs, src)
+	return src
+}
+
+// RemoveSub 删除一条订阅源。
+func (s *Settings) RemoveSub(id string) bool {
+	for i := range s.Subs {
+		if s.Subs[i].ID == id {
+			s.Subs = append(s.Subs[:i], s.Subs[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// EnsureSubToken 保证对外订阅地址里有一个随机口令；返回当前口令。
+func (s *Settings) EnsureSubToken() string {
+	if s.SubToken == "" {
+		s.SubToken = randHex(16)
+	}
+	return s.SubToken
+}
+
+// ResetSubToken 换一个对外订阅口令，旧地址立即失效。
+func (s *Settings) ResetSubToken() string {
+	s.SubToken = randHex(16)
+	return s.SubToken
+}
+
+// SubPath 是对外订阅地址的路径部分。
+func (s *Settings) SubPath() string { return "/sub/" + s.SubToken }
+
+func newID() string { return randHex(4) }
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		// rand 失败极罕见，退化成时间戳，保证不崩
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(b)
 }
 
 // Save 原子写入设置文件（权限 0600，因为里面有密码散列）。
