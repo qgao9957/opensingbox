@@ -197,11 +197,26 @@ func (sv *Server) handleAuthPage(w http.ResponseWriter, r *http.Request) {
 func (sv *Server) status() map[string]any {
 	s := sv.settings()
 	ver, running := svc.CoreVersion()
+	kind := store.NormalizeCore(s.Core)
+	mihomoOnly := 0
+	for _, n := range s.Nodes {
+		if n.NeedsMihomo() {
+			mihomoOnly++
+		}
+	}
+	cores := make([]map[string]any, 0, len(store.Cores))
+	for _, c := range store.Cores {
+		_, err := os.Stat(store.BinPathFor(c))
+		cores = append(cores, map[string]any{"name": c, "installed": err == nil})
+	}
 	return map[string]any{
 		"running":      running,
+		"core":         kind,
+		"cores":        cores,
 		"core_version": ver,
 		"panel_port":   s.PanelPort,
 		"nodes":        len(s.Nodes),
+		"nodes_mihomo": mihomoOnly,
 		"sub_url":      s.SubURL,
 		"sub_updated":  s.SubUpdated,
 		"selected":     s.Selected,
@@ -225,6 +240,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"sub_url":    s.SubURL,
 			"dns":        s.DNS,
 			"tun":        s.TUN,
+			"core":       store.NormalizeCore(s.Core),
 		})
 		return
 	}
@@ -237,12 +253,25 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		SubURL    *string    `json:"sub_url"`
 		DNS       *store.DNS `json:"dns"`
 		TUN       *store.TUN `json:"tun"`
+		Core      *string    `json:"core"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
 		return
 	}
 	portChanged := false
+	coreChanged := false
+	if req.Core != nil {
+		next := store.NormalizeCore(*req.Core)
+		if next != store.NormalizeCore(s.Core) {
+			if _, err := os.Stat(store.BinPathFor(next)); err != nil {
+				writeJSON(w, 400, map[string]any{"error": next + " 内核没有安装，先跑一次安装脚本"})
+				return
+			}
+			s.Core = next
+			coreChanged = true
+		}
+	}
 	if req.PanelPort != nil && *req.PanelPort != s.PanelPort {
 		if *req.PanelPort < 1 || *req.PanelPort > 65535 {
 			writeJSON(w, 400, map[string]any{"error": "端口必须在 1-65535 之间"})
@@ -277,7 +306,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	resp := map[string]any{"ok": true, "panel_restart": portChanged}
+	resp := map[string]any{"ok": true, "panel_restart": portChanged, "core": store.NormalizeCore(s.Core), "core_changed": coreChanged}
 	if !portChanged {
 		if err := sv.applyCore(); err != nil {
 			resp["warn"] = err.Error()
@@ -421,17 +450,23 @@ func (sv *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 
 func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
+	kind := store.NormalizeCore(s.Core)
 	list := make([]map[string]any, 0, len(s.Nodes))
 	for _, n := range s.Nodes {
-		list = append(list, map[string]any{
+		item := map[string]any{
 			"tag": n.Tag, "type": n.Type, "server": n.Server,
 			"selected": n.Tag == s.Selected,
-		})
+			"usable":   !(n.NeedsMihomo() && kind != store.CoreMihomo),
+		}
+		if n.NeedsMihomo() {
+			item["requires"] = store.CoreMihomo
+		}
+		list = append(list, item)
 	}
 	sort.Slice(list, func(i, j int) bool {
 		return list[i]["tag"].(string) < list[j]["tag"].(string)
 	})
-	writeJSON(w, 200, map[string]any{"nodes": list, "selected": s.Selected, "count": len(list)})
+	writeJSON(w, 200, map[string]any{"nodes": list, "selected": s.Selected, "count": len(list), "core": kind})
 }
 
 func (sv *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
@@ -460,7 +495,8 @@ func (sv *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
 	}
 	if !live {
 		if err := sv.applyCore(); err != nil {
-			writeJSON(w, 500, map[string]any{"error": err.Error(), "live": false})
+			// 选择已经存下来了，只是没能立刻让内核生效（比如服务没装），提示用户即可
+			writeJSON(w, 200, map[string]any{"ok": true, "live": false, "warn": "选择已保存，但立即生效失败：" + err.Error()})
 			return
 		}
 	}
@@ -474,7 +510,7 @@ func (sv *Server) applyCore() error {
 	if err := core.WriteConfig(s); err != nil {
 		return fmt.Errorf("生成配置失败：%w", err)
 	}
-	if err := core.Check(store.ConfigPath()); err != nil {
+	if err := core.Check(store.ConfigPathFor(s.Core)); err != nil {
 		return err
 	}
 	if err := svc.CoreRestart(); err != nil {
@@ -484,14 +520,19 @@ func (sv *Server) applyCore() error {
 }
 
 func (sv *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	path := core.ConfigPathFor(sv.settings())
 	switch r.Method {
 	case http.MethodGet:
-		b, err := os.ReadFile(store.ConfigPath())
+		b, err := os.ReadFile(path)
 		if err != nil {
 			writeJSON(w, 404, map[string]any{"error": "还没有生成配置文件，先导入订阅或点一次重启内核"})
 			return
 		}
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if strings.HasSuffix(path, ".yaml") {
+			w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		} else {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		}
 		_, _ = w.Write(b)
 	case http.MethodPut, http.MethodPost:
 		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
@@ -499,7 +540,11 @@ func (sv *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"error": err.Error()})
 			return
 		}
-		tmp := filepath.Join(store.DataDir(), "sing-box.check.json")
+		ext := ".json"
+		if strings.HasSuffix(path, ".yaml") {
+			ext = ".yaml"
+		}
+		tmp := filepath.Join(store.DataDir(), "config.check"+ext)
 		if err := os.WriteFile(tmp, b, 0o600); err != nil {
 			writeJSON(w, 500, map[string]any{"error": err.Error()})
 			return
@@ -509,7 +554,7 @@ func (sv *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"error": err.Error()})
 			return
 		}
-		if err := os.WriteFile(store.ConfigPath(), b, 0o600); err != nil {
+		if err := os.WriteFile(path, b, 0o600); err != nil {
 			writeJSON(w, 500, map[string]any{"error": err.Error()})
 			return
 		}
