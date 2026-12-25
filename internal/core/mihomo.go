@@ -15,21 +15,7 @@ import (
 
 // BuildMihomo 把设置编成 mihomo 配置结构；skipped 是因为内核能力/字段不全被跳过的节点名。
 func BuildMihomo(s *store.Settings) (omap, []string, error) {
-	proxies := make([]any, 0, len(s.Nodes))
-	names := make([]string, 0, len(s.Nodes))
-	var skipped []string
-	for _, n := range s.Nodes {
-		if n.Tag == "" || n.Outbound == nil {
-			continue
-		}
-		p, ok := toMihomoProxy(n)
-		if !ok {
-			skipped = append(skipped, n.Tag)
-			continue
-		}
-		proxies = append(proxies, p)
-		names = append(names, n.Tag)
-	}
+	proxies, names, skipped := mihomoProxies(s)
 
 	tunAddrStack := strings.TrimSpace(strings.ToLower(s.TUN.Stack))
 	switch tunAddrStack {
@@ -91,41 +77,9 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	}
 
 	if len(names) > 0 {
-		// 手动选择组：第一个成员就是默认出口
-		members := make([]any, 0, len(names)+1)
-		picked := ""
-		if s.Selected != "" && s.Selected != "auto" && containsStr(names, s.Selected) {
-			picked = s.Selected
-			members = append(members, s.Selected)
-		}
-		members = append(members, "auto")
-		for _, n := range names {
-			if n != picked {
-				members = append(members, n)
-			}
-		}
-		auto := make([]any, 0, len(names))
-		for _, n := range names {
-			auto = append(auto, n)
-		}
 		root = append(root,
 			kv("proxies", proxies),
-			kv("proxy-groups", []any{
-				omap{
-					kv("name", "proxy"),
-					kv("type", "select"),
-					kv("proxies", members),
-				},
-				omap{
-					kv("name", "auto"),
-					kv("type", "url-test"),
-					kv("proxies", auto),
-					kv("url", "https://www.gstatic.com/generate_204"),
-					kv("interval", 600),
-					kv("tolerance", 50),
-					kv("lazy", true),
-				},
-			}),
+			kv("proxy-groups", proxyGroups(names, s.Selected)),
 		)
 	} else {
 		root = append(root, kv("proxies", []any{}))
@@ -142,14 +96,83 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	for _, suf := range []string{"lan", "local", "localdomain", "home.arpa", "arpa", "internal"} {
 		rules = append(rules, "DOMAIN-SUFFIX,"+suf+",DIRECT")
 	}
-	rules = append(rules, "GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT")
-	if len(names) > 0 {
-		rules = append(rules, "MATCH,proxy")
-	} else {
+	// 代理模式靠规则表达：global 去掉国内直连、direct 全部直连，
+	// 这样「选中节点」始终由 proxy 组决定，不会被 clash 的 GLOBAL 组抢走。
+	switch store.NormalizeMode(s.Mode) {
+	case store.ModeGlobal:
+		if len(names) > 0 {
+			rules = append(rules, "MATCH,proxy")
+		} else {
+			rules = append(rules, "MATCH,DIRECT")
+		}
+	case store.ModeDirect:
 		rules = append(rules, "MATCH,DIRECT")
+	default:
+		rules = append(rules, "GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT")
+		if len(names) > 0 {
+			rules = append(rules, "MATCH,proxy")
+		} else {
+			rules = append(rules, "MATCH,DIRECT")
+		}
 	}
 	root = append(root, kv("rules", rules))
 	return root, skipped, nil
+}
+
+// mihomoProxies 把节点转成 mihomo 的 proxies 列表，顺带返回节点名与被跳过的节点名。
+func mihomoProxies(s *store.Settings) ([]any, []string, []string) {
+	proxies := make([]any, 0, len(s.Nodes))
+	names := make([]string, 0, len(s.Nodes))
+	var skipped []string
+	for _, n := range s.Nodes {
+		if n.Tag == "" || n.Outbound == nil {
+			continue
+		}
+		p, ok := toMihomoProxy(n)
+		if !ok {
+			skipped = append(skipped, n.Tag)
+			continue
+		}
+		proxies = append(proxies, p)
+		names = append(names, n.Tag)
+	}
+	return proxies, names, skipped
+}
+
+// proxyGroups 生成两个策略组：proxy 手动选择（第一个成员即默认出口）、auto 自动优选。
+func proxyGroups(names []string, selected string) []any {
+	members := make([]any, 0, len(names)+1)
+	picked := ""
+	if selected != "" && selected != "auto" && containsStr(names, selected) {
+		picked = selected
+		members = append(members, selected)
+	}
+	members = append(members, "auto")
+	for _, n := range names {
+		if n != picked {
+			members = append(members, n)
+		}
+	}
+	auto := make([]any, 0, len(names))
+	for _, n := range names {
+		auto = append(auto, n)
+	}
+	return []any{
+		omap{
+			kv("name", "proxy"),
+			kv("type", "select"),
+			kv("proxies", members),
+		},
+		omap{
+			kv("name", "auto"),
+			kv("type", "url-test"),
+			kv("proxies", auto),
+			kv("url", "https://www.gstatic.com/generate_204"),
+			kv("interval", 600),
+			kv("tolerance", 50),
+			kv("lazy", true),
+		},
+	}
 }
 
 // RenderMihomo 生成 mihomo 的 YAML 文本。
