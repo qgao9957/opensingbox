@@ -153,7 +153,7 @@ func exportOne(n store.Node) string {
 		if user == "" {
 			return "socks://" + hp + "#" + tag
 		}
-		return "socks://" + url.UserPassword(user, pass).String() + "@" + hp + "#" + tag
+		return "socks://" + base64.RawURLEncoding.EncodeToString([]byte(user+":"+pass)) + "@" + hp + "#" + tag
 
 	case "http":
 		scheme := "http"
