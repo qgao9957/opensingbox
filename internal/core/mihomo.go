@@ -1,8 +1,8 @@
 package core
 
 // mihomo 配置生成：同样的设置、同样的节点，编成 mihomo 的 YAML。
-// 存在的意义是 mihomo 有完整出站实现——尤其是 naive，
-// sing-box 官方发行版缺 libcronet，走不通。
+// 存在的意义：策略组与规则写法不同；另外 naive 在 mihomo 是原生实现，不依赖 cronet。
+// （sing-box 从 1.13 起也有 naive 出站，但运行时要有 cronet 动态库，见 cronet.go）
 
 import (
 	"fmt"

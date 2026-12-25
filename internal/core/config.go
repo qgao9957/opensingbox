@@ -25,12 +25,12 @@ var RuleSet = struct {
 }
 
 // Build 生成完整的 sing-box 配置。
-// naive 节点会被跳过：sing-box 官方发行版缺 libcronet，写进去内核直接起不来。
+// naive 节点只在当前 sing-box 真能跑时写进去（NaiveSupported）：官方 Linux 包缺 cronet 库，写进去是内核 FATAL 退出。
 func Build(s *store.Settings) (map[string]any, error) {
 	nodes := make([]any, 0, len(s.Nodes))
 	nodeTags := make([]string, 0, len(s.Nodes))
 	for _, n := range s.Nodes {
-		if n.Tag == "" || n.Outbound == nil || n.NeedsMihomo() {
+		if n.Tag == "" || n.Outbound == nil || (n.NeedsMihomo() && !NaiveSupported()) {
 			continue
 		}
 		obj := map[string]any{}
