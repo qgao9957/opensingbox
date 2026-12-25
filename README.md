@@ -2,8 +2,10 @@
 
 [![release](https://github.com/qgao9957/opensingbox/actions/workflows/release.yml/badge.svg)](https://github.com/qgao9957/opensingbox/actions/workflows/release.yml)
 
-把 **sing-box** 变成「装完就能用」的路由器 / 旁路由透明代理：一条命令装完内核、面板、网页前端和分流规则，
-开箱就是 TUN 全局代理 + 国内外分流，网页上管订阅、切节点、看日志。
+把 **sing-box / mihomo** 变成「装完就能用」的路由器 / 旁路由透明代理：一条命令装完内核、面板、网页前端和分流规则，
+开箱就是 TUN 全局代理 + 国内外分流，网页上管订阅、切节点、切内核、看日志。
+
+两个内核都装进 `bin/`，用哪个由设置决定，面板里点一下就能换，不用改 service 文件、不用重装。
 
 > 界面长什么样：左侧是导航（概览 / 订阅 / 节点 / 设置 / 日志）和常驻的内核信息，右边顶部是页签，
 > 内容都是浅色圆角卡片。装完打开默认端口就能看到。
@@ -13,7 +15,7 @@
 市面上很多路由器代理面板很好用，但安装脚本跟面板是紧耦合的：想改个服务名、换个目录、拿自己的名字发布，
 就得改人家一堆东西。opensingbox 把两层拆开：
 
-- **内核层**：直接用 SagerNet 官方发行的 sing-box，不魔改、不分叉，升级就是换个二进制。
+- **内核层**：直接用 SagerNet 官方发行的 sing-box 和 MetaCubeX 官方发行的 mihomo，不魔改、不分叉，升级就是换个二进制。
 - **前端层**：直接用 zashboard 官方发行的前端，不魔改。
 - **胶水层**（这个仓库）：Go 写的面板 + 安装脚本 + 服务定义，全部自写，MIT 许可，改名就能发行。
 
@@ -22,10 +24,12 @@
 ## 功能
 
 - **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
+- **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
+- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别，这类节点只有 mihomo 内核能跑（sing-box 官方二进制缺 libcronet），面板会标出来。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
 - **国内外分流**：GeoSite-CN / GeoIP-CN 直连，其余走代理；局域网与 DHCP 自动绕过。
 - **自带面板**：左侧导航 + 卡片式控制台，概览 / 订阅 / 节点 / 设置 / 日志五页，默认端口 `3323`。
-- **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic。
+- **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive / socks / http。
 - **节点热切换**：走 Clash API 切策略组，不重启内核、不断已建立连接。
 - **zashboard 前端**：`/ui/` 直接托管官方前端，同源反代 Clash API，登录态共享。
 - **可改名发行**：目录、服务名、命令、TUN 接口名全部带 `opensingbox` 前缀，改一处就能换成你的名字。
@@ -56,7 +60,11 @@ sudo sh install.sh --port 8080              # 换面板端口
 sudo sh install.sh --mirror https://ghfast.top   # GitHub 下载慢时加加速前缀
 sudo sh install.sh --panel-file ./opensingbox    # 离线：用本地编译的面板
 sudo sh install.sh --singbox-file ./sing-box    # 离线：用本地 sing-box
+sudo sh install.sh --mihomo-file ./mihomo       # 离线：用本地 mihomo
+sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核（默认是 sing-box）
 ```
+
+安装时会把 sing-box 和 mihomo 两个内核都下下来；只想装 sing-box 可以加环境变量 `OPENSINGBOX_WITH_MIHOMO=0`。
 
 ## 面板
 
@@ -64,10 +72,10 @@ sudo sh install.sh --singbox-file ./sing-box    # 离线：用本地 sing-box
 
 | 页面 | 内容 |
 | --- | --- |
-| 概览 | 内核状态 / 版本、节点数、面板端口、启停重启、当前策略、TUN 与入口地址 |
+| 概览 | 当前内核与版本、节点数、面板端口、启停重启、**内核切换**、当前策略、TUN 与入口地址 |
 | 订阅 | 订阅链接拉取、粘贴分享链接解析、当前订阅信息 |
-| 节点 | 节点表格与当前选择，一键热切换 |
-| 设置 | 面板端口、DNS 上游、TUN 网段、修改密码 |
+| 节点 | 节点表格与当前选择，一键热切换；当前内核跑不了的节点会标「需 mihomo」 |
+| 设置 | 内核选择、面板端口、DNS 上游、TUN 网段、修改密码 |
 | 日志 | 内核日志末尾若干行 |
 
 需要看实时流量、连接、规则命中明细，就点右上角进 `/ui/`（zashboard）。
@@ -80,11 +88,14 @@ sudo sh install.sh --singbox-file ./sing-box    # 离线：用本地 sing-box
 /opt/opensingbox/
 ├── bin/
 │   ├── sing-box          # SagerNet 官方发行版二进制（GPL-3.0）
+│   ├── mihomo            # MetaCubeX 官方发行版二进制（GPL-3.0）
 │   └── opensingbox       # 本仓库构建的面板 + CLI（MIT）
 ├── data/
-│   ├── sing-box.json     # 自动生成的运行配置
-│   ├── settings.json     # 面板设置：端口、密码散列、订阅、节点、DNS、TUN
-│   └── ruleset/          # geosite-cn.srs / geoip-cn.srs（安装时下载到本地）
+│   ├── sing-box.json     # sing-box 内核的自动生成配置（JSON）
+│   ├── mihomo.yaml       # mihomo 内核的自动生成配置（YAML）
+│   ├── mihomo/           # mihomo 的工作目录（GeoSite / MMDB 缓存）
+│   ├── settings.json     # 面板设置：内核、端口、密码散列、订阅、节点、DNS、TUN
+│   └── ruleset/          # geosite-cn.srs / geoip-cn.srs（sing-box 用，安装时下载到本地）
 ├── logs/
 │   ├── core.log
 │   └── panel.log
@@ -96,7 +107,7 @@ sudo sh install.sh --singbox-file ./sing-box    # 离线：用本地 sing-box
 
 | 服务 | 作用 |
 | --- | --- |
-| `opensingbox` | 跑 `sing-box run -c data/sing-box.json` |
+| `opensingbox` | 跑 `opensingbox core run`：按设置渲染配置并拉起 sing-box 或 mihomo，切内核不用改这个单元 |
 | `opensingbox-panel` | 跑 `opensingbox panel`，监听面板端口 |
 
 命令行：
@@ -106,6 +117,8 @@ opensingbox status          # 内核状态、版本、面板端口
 opensingbox port            # 当前面板端口
 opensingbox password        # 重设面板密码
 opensingbox sub <url>       # 命令行导入订阅
+opensingbox core status     # 当前内核、节点数、其中只有 mihomo 能用的节点数
+opensingbox core use mihomo # 切到 mihomo（配置自动重生成并重启内核）
 opensingbox core restart    # 重启内核
 opensingbox config render   # 只生成并校验配置
 opensingbox logs            # 看内核日志末尾
@@ -117,7 +130,7 @@ opensingbox logs            # 看内核日志末尾
                  ┌──────────────────────────────┐
    局域网 / 本机  │  TUN opensingbox0 172.19.0.1/30 │
                  └──────────────┬───────────────┘
-                                │ sing-box 路由
+                                │ 内核路由
             ┌───────────────────┼───────────────────┐
       geosite-cn / geoip-cn   私网 / .lan 后缀      其他流量
             │                   │                   │
@@ -130,7 +143,29 @@ opensingbox logs            # 看内核日志末尾
 - 入口：TUN 接口接管整机流量；另开 `127.0.0.1:7890` mixed 入口，方便本机程序单独指向。
 - DNS：直连 DNS（默认 `223.5.5.5`）与代理 DNS（默认 DoH `https://1.1.1.1/dns-query`）分开，
   国内域名用直连 DNS 解析，避免 CDN 被解析到海外节点。
-- Clash API：只监听 `127.0.0.1:9090`，不对外；面板反代它给前端用。
+- Clash API：只监听 `127.0.0.1:9090`，不对外；面板反代它给前端用。两个内核都提供这套接口，所以节点热切换、zashboard 在切换内核后照旧能用。
+- 换内核时生成的配置内容是对齐的：同样的节点、同样的「国内直连 + 其余走 proxy」分流，只是写法一个 JSON 一个 YAML。
+
+## 双内核：sing-box 与 mihomo
+
+| | sing-box | mihomo |
+| --- | --- | --- |
+| 默认 | ✅ 装完即用 | 需切换 |
+| 配置 | `data/sing-box.json` | `data/mihomo.yaml` |
+| 分流规则 | GeoSite-CN / GeoIP-CN 规则集 | `GEOSITE,cn` / `GEOIP,CN` |
+| ss / vmess / vless / trojan / hysteria2 / tuic | ✅ | ✅ |
+| naive（`naive+https` / `naive+quic`） | ❌ 官方二进制缺 libcronet，节点会被跳过 | ✅ |
+
+切换方式两种，效果一样：
+
+```sh
+opensingbox core use mihomo     # 命令行
+```
+
+面板「概览 → 内核」下拉选 mihomo 再点「切换内核」，或者「设置 → 当前内核」里改，保存后自动重启内核。
+
+切换前会先校验目标二进制在不在、新配置能不能过 `-t` 校验，校验不过就不切，避免把好好的网络弄断。
+导入订阅时如果发现 naive 节点而当前是 sing-box，命令行和面板都会提示有几个节点被跳过。
 
 ## 系统与架构
 
@@ -178,7 +213,7 @@ Go 1.21+，纯标准库，没有第三方依赖。
 2. 改 `go.mod` 的 module 路径和 `.github/workflows/release.yml` 里的仓库名。
 3. 构建、发版，安装脚本会自动从你的仓库拉二进制。
 
-sing-box（GPL-3.0）和 zashboard（MIT）都是原样分发的第三方发行版，不是本项目的衍生作品，
+sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三方发行版，不是本项目的衍生作品，
 你换名字不需要动它们；只需要保留 `NOTICE.md` 里的归因。
 
 ## 常见问题
@@ -190,6 +225,16 @@ sing-box（GPL-3.0）和 zashboard（MIT）都是原样分发的第三方发行�
 **内核起不来？**
 
 先看 `logs/core.log`。最常见的是 TUN 建不起来：容器里缺 `--privileged`，或者 OpenWrt 没装 `kmod-tun`。
+
+**订阅里有 naive 节点，导入后连不上？**
+
+naive 只有 mihomo 内核支持（sing-box 官方二进制没带 libcronet，配置里写 naive 会直接起不来）。
+执行 `opensingbox core use mihomo`，或在面板里切到 mihomo，这些节点就会进策略组；
+sing-box 内核下它们会被自动跳过，其它协议不受影响。
+
+**切到 mihomo 报「mihomo 内核没有安装」？**
+
+说明当时下载 mihomo 失败了（常见于网络抖动），重跑一次安装脚本就会补上；也可以 `--mihomo-file` 指定本地二进制。
 
 **订阅导入 0 个节点？**
 
@@ -208,6 +253,6 @@ sing-box（GPL-3.0）和 zashboard（MIT）都是原样分发的第三方发行�
 
 - 本仓库代码：MIT，见 `LICENSE`。
 - 第三方组件归因：见 `NOTICE.md`。
-- sing-box 以 GPL-3.0 原样分发；zashboard 以 MIT 原样分发。
+- sing-box、mihomo 均以 GPL-3.0 原样分发；zashboard 以 MIT 原样分发。
 
-本项目与 SagerNet、zashboard、Open-Box 等项目无隶属关系，也不包含任何第三方项目的代码。
+本项目与 SagerNet、MetaCubeX、zashboard、Open-Box 等项目无隶属关系，也不包含任何第三方项目的代码。
