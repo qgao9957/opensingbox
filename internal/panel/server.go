@@ -83,6 +83,8 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/settings", sv.auth(sv.handleSettings))
 	mux.HandleFunc("/api/password", sv.auth(sv.handlePassword))
 	mux.HandleFunc("/api/sub", sv.auth(sv.handleSub))
+	mux.HandleFunc("/api/subs", sv.auth(sv.handleSubs))
+	mux.HandleFunc("/sub/", sv.handleSubFeed)
 	mux.HandleFunc("/api/nodes", sv.auth(sv.handleNodes))
 	mux.HandleFunc("/api/nodes/select", sv.auth(sv.handleSelect))
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
@@ -214,9 +216,15 @@ func (sv *Server) status() map[string]any {
 		"core":         kind,
 		"cores":        cores,
 		"core_version": ver,
+		"mode":         store.NormalizeMode(s.Mode),
+		"mode_label":   store.ModeLabel(s.Mode),
+		"modes":        store.Modes,
 		"panel_port":   s.PanelPort,
 		"nodes":        len(s.Nodes),
 		"nodes_mihomo": mihomoOnly,
+		"subs":         len(s.Subs),
+		"sub_token":    s.SubToken != "",
+		"sub_path":     s.SubPath(),
 		"sub_url":      s.SubURL,
 		"sub_updated":  s.SubUpdated,
 		"selected":     s.Selected,
@@ -241,6 +249,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"dns":        s.DNS,
 			"tun":        s.TUN,
 			"core":       store.NormalizeCore(s.Core),
+			"mode":       store.NormalizeMode(s.Mode),
 		})
 		return
 	}
@@ -254,6 +263,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		DNS       *store.DNS `json:"dns"`
 		TUN       *store.TUN `json:"tun"`
 		Core      *string    `json:"core"`
+		Mode      *string    `json:"mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
@@ -261,6 +271,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	portChanged := false
 	coreChanged := false
+	modeChanged := false
 	if req.Core != nil {
 		next := store.NormalizeCore(*req.Core)
 		if next != store.NormalizeCore(s.Core) {
@@ -270,6 +281,13 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			s.Core = next
 			coreChanged = true
+		}
+	}
+	if req.Mode != nil {
+		next := store.NormalizeMode(*req.Mode)
+		if next != store.NormalizeMode(s.Mode) {
+			s.Mode = next
+			modeChanged = true
 		}
 	}
 	if req.PanelPort != nil && *req.PanelPort != s.PanelPort {
@@ -306,7 +324,15 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	resp := map[string]any{"ok": true, "panel_restart": portChanged, "core": store.NormalizeCore(s.Core), "core_changed": coreChanged}
+	resp := map[string]any{
+		"ok":            true,
+		"panel_restart": portChanged,
+		"core":          store.NormalizeCore(s.Core),
+		"core_changed":  coreChanged,
+		"mode":          store.NormalizeMode(s.Mode),
+		"mode_changed":  modeChanged,
+		"mode_label":    store.ModeLabel(s.Mode),
+	}
 	if !portChanged {
 		if err := sv.applyCore(); err != nil {
 			resp["warn"] = err.Error()
@@ -421,6 +447,21 @@ func (sv *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	if target != "" {
 		s.SubURL = target
 		s.SubUpdated = time.Now().Format("2006-01-02 15:04:05")
+		// 顺手登记成订阅源：以后在面板里加几条源就能一键合并
+		known := false
+		for _, src := range s.Subs {
+			if src.URL == target {
+				known = true
+				break
+			}
+		}
+		if !known {
+			src := s.AddSub(subNameFromURL(target), target)
+			if p := s.FindSub(src.ID); p != nil {
+				p.Count = len(res.Nodes)
+				p.Updated = s.SubUpdated
+			}
+		}
 	} else {
 		s.SubUpdated = time.Now().Format("2006-01-02 15:04:05")
 	}
@@ -439,13 +480,238 @@ func (sv *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})
 		return
 	}
-	resp := map[string]any{"ok": true, "added": len(res.Nodes), "skipped": res.Skipped, "errors": res.Errs}
+	resp := map[string]any{"ok": true, "added": len(s.Nodes), "skipped": res.Skipped, "errors": res.Errs}
 	if !req.NoRestart {
 		if err := sv.applyCore(); err != nil {
 			resp["warn"] = err.Error()
 		}
 	}
 	writeJSON(w, 200, resp)
+}
+
+// ---------- 订阅源合并与对外订阅服务 ----------
+
+// subNameFromURL 用域名当默认源名，避免列表里全是“订阅 1”。
+func subNameFromURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		return strings.TrimPrefix(u.Host, "www.")
+	}
+	return ""
+}
+
+// mergeSubs 依次拉取启用的订阅源、合并去重、写回节点，并按需重启内核。
+func (sv *Server) mergeSubs(s *store.Settings, noRestart bool) (map[string]any, error) {
+	if len(s.EnabledSubs()) == 0 {
+		return nil, fmt.Errorf("没有启用的订阅源，先在「订阅源」里加一条")
+	}
+	groups := make([]sub.NamedNodes, 0, len(s.Subs))
+	details := make([]map[string]any, 0, len(s.Subs))
+	errs := make([]string, 0)
+	now := time.Now().Format("2006-01-02 15:04:05")
+	for i := range s.Subs {
+		src := &s.Subs[i]
+		if src.Disabled || strings.TrimSpace(src.URL) == "" {
+			continue
+		}
+		body, err := fetchSubscription(src.URL)
+		if err != nil {
+			details = append(details, map[string]any{"id": src.ID, "name": src.Name, "error": err.Error()})
+			errs = append(errs, src.Name+"："+err.Error())
+			continue
+		}
+		res := sub.Parse(body)
+		src.Count = len(res.Nodes)
+		src.Updated = now
+		if len(res.Nodes) == 0 {
+			msg := "没有可用节点"
+			if len(res.Errs) > 0 {
+				msg += "：" + strings.Join(res.Errs, "；")
+			}
+			details = append(details, map[string]any{"id": src.ID, "name": src.Name, "error": msg})
+			errs = append(errs, src.Name+"："+msg)
+			continue
+		}
+		mihomoOnly := 0
+		for _, n := range res.Nodes {
+			if n.NeedsMihomo() {
+				mihomoOnly++
+			}
+		}
+		details = append(details, map[string]any{
+			"id": src.ID, "name": src.Name, "count": len(res.Nodes), "naive": mihomoOnly, "updated": now,
+		})
+		groups = append(groups, sub.NamedNodes{Name: src.Name, Nodes: res.Nodes})
+	}
+	if len(groups) == 0 {
+		return nil, fmt.Errorf("所有订阅源都没拉到节点：%s", strings.Join(errs, "；"))
+	}
+	merged := sub.Merge(groups)
+	s.Nodes = merged
+	s.SubUpdated = now
+	// 合并后标签带源名前缀，原来的选择多半已经不存在，回到自动优选
+	s.Selected = "auto"
+	if err := s.Save(); err != nil {
+		return nil, err
+	}
+	resp := map[string]any{
+		"ok":      true,
+		"added":   len(merged),
+		"sources": details,
+		"errors":  errs,
+		"nodes":   len(merged),
+		"updated": now,
+	}
+	if !noRestart {
+		if err := sv.applyCore(); err != nil {
+			resp["warn"] = err.Error()
+		}
+	}
+	return resp, nil
+}
+
+func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
+	s := sv.settings()
+	switch r.Method {
+	case http.MethodGet:
+		if s.SubToken == "" {
+			s.EnsureSubToken()
+			_ = s.Save()
+		}
+		list := make([]map[string]any, 0, len(s.Subs))
+		for _, src := range s.Subs {
+			list = append(list, map[string]any{
+				"id": src.ID, "name": src.Name, "url": src.URL,
+				"count": src.Count, "updated": src.Updated, "disabled": src.Disabled,
+			})
+		}
+		writeJSON(w, 200, map[string]any{
+			"sources": list,
+			"token":   s.SubToken,
+			"path":    s.SubPath(),
+			"lan":     fmt.Sprintf("http://%s:%d", store.LanIP(), s.PanelPort),
+			"nodes":   len(s.Nodes),
+			"updated": s.SubUpdated,
+		})
+		return
+	case http.MethodPost:
+	default:
+		methodNotAllowed(w)
+		return
+	}
+
+	var req struct {
+		Action    string `json:"action"`
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		URL       string `json:"url"`
+		NoRestart bool   `json:"no_restart"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
+		return
+	}
+	switch req.Action {
+	case "add":
+		link := strings.TrimSpace(req.URL)
+		if !strings.HasPrefix(link, "http://") && !strings.HasPrefix(link, "https://") {
+			writeJSON(w, 400, map[string]any{"error": "订阅源要是 http(s) 链接"})
+			return
+		}
+		for _, src := range s.Subs {
+			if src.URL == link {
+				writeJSON(w, 400, map[string]any{"error": "这条订阅已经在列表里了"})
+				return
+			}
+		}
+		src := s.AddSub(orDefaultStr(req.Name, subNameFromURL(link)), link)
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "id": src.ID, "sources": len(s.Subs)})
+
+	case "del":
+		if !s.RemoveSub(req.ID) {
+			writeJSON(w, 404, map[string]any{"error": "没有这条订阅源"})
+			return
+		}
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "sources": len(s.Subs)})
+
+	case "toggle":
+		src := s.FindSub(req.ID)
+		if src == nil {
+			writeJSON(w, 404, map[string]any{"error": "没有这条订阅源"})
+			return
+		}
+		src.Disabled = !src.Disabled
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "id": src.ID, "disabled": src.Disabled})
+
+	case "merge":
+		resp, err := sv.mergeSubs(s, req.NoRestart)
+		if err != nil {
+			writeJSON(w, 502, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, resp)
+
+	case "reset_token":
+		s.ResetSubToken()
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "token": s.SubToken, "path": s.SubPath()})
+
+	default:
+		writeJSON(w, 400, map[string]any{"error": "action 只支持 add / del / toggle / merge / reset_token"})
+	}
+}
+
+// handleSubFeed 是对外订阅地址：不要求登录，靠 /sub/<token> 里的随机口令保护。
+//   - 默认输出通用订阅（base64 分享链接列表），v2rayN / Shadowrocket 这类客户端直接吃；
+//   - ?target=clash 输出精简 Clash 配置（proxies + proxy-groups），给 Clash/mihomo 客户端或 proxy-provider 用；
+//   - ?target=links 输出明文链接，方便人肉看。
+func (sv *Server) handleSubFeed(w http.ResponseWriter, r *http.Request) {
+	s := sv.settings()
+	token := strings.Trim(strings.TrimPrefix(r.URL.Path, "/sub/"), "/")
+	if s.SubToken == "" || token == "" || token != s.SubToken {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Profile-Update-Interval", "24")
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("target"))) {
+	case "clash", "mihomo", "yaml":
+		b, _, err := core.RenderClashProvider(s)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/yaml; charset=utf-8")
+		w.Header().Set("Content-Disposition", `inline; filename="opensingbox.yaml"`)
+		_, _ = w.Write(b)
+	case "links":
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, strings.Join(sub.Export(s.Nodes), "\n"))
+	default:
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, sub.ExportText(s.Nodes))
+	}
+}
+
+func orDefaultStr(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
 }
 
 func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
