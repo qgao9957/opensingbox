@@ -1,7 +1,10 @@
-// Package sub 把订阅内容（分享链接列表）解析成 sing-box 出站对象。
+// Package sub 把订阅内容（分享链接列表）解析成出站节点。
 //
-// 支持：ss / vmess / vless / trojan / hysteria2 / tuic 的常见分享链接。
+// 支持：ss / vmess / vless / trojan / hysteria2 / tuic / naive 的常见分享链接。
 // 订阅既可以是明文的多行链接，也可以是整段 base64（机场常见做法）。
+//
+// 注意 naive 只有 mihomo 内核能用：sing-box 官方发行版缺 libcronet，
+// 把 naive 写进它的配置会让内核直接启动失败，所以 core.Build 会跳过这类节点。
 package sub
 
 import (
@@ -102,6 +105,8 @@ func parseLink(link string) (store.Node, error) {
 		return parseHysteria2(link)
 	case "tuic":
 		return parseTUIC(link)
+	case "naive", "naive+https", "naive+quic":
+		return parseNaive(link, scheme)
 	default:
 		return store.Node{}, fmt.Errorf("暂不支持的协议 %s", scheme)
 	}
@@ -438,6 +443,43 @@ func parseTUIC(link string) (store.Node, error) {
 		"tls":                tls,
 	}
 	return store.Node{Tag: firstName(name, host, port), Type: "tuic", Server: host, Outbound: out}, nil
+}
+
+// parseNaive 解析 naive+https:// / naive+quic:// / naive:// 链接。
+// 出站结构按 sing-box 的字段命名保存，真正渲染时由 core 转成 mihomo 的 proxy。
+func parseNaive(link, scheme string) (store.Node, error) {
+	user, hostport, name, q, err := splitLink(link, scheme)
+	if err != nil {
+		return store.Node{}, err
+	}
+	host, port, err := splitHostPort(hostport)
+	if err != nil {
+		return store.Node{}, err
+	}
+	creds := strings.SplitN(user, ":", 2)
+	if len(creds) != 2 || creds[0] == "" {
+		return store.Node{}, fmt.Errorf("naive 链接缺少用户名或密码")
+	}
+	username, password := creds[0], creds[1]
+	if v, e := url.PathUnescape(username); e == nil {
+		username = v
+	}
+	if v, e := url.PathUnescape(password); e == nil {
+		password = v
+	}
+	out := map[string]any{
+		"type":        "naive",
+		"server":      host,
+		"server_port": port,
+		"username":    username,
+		"password":    password,
+		"tls": map[string]any{
+			"enabled":     true,
+			"server_name": orDefault(q.Get("sni"), host),
+			"insecure":    isTrue(q.Get("insecure")) || isTrue(q.Get("allowInsecure")),
+		},
+	}
+	return store.Node{Tag: firstName(name, host, port), Type: "naive", Server: host, Outbound: out}, nil
 }
 
 // transport 把 net 类型转成 sing-box 的 transport 对象。
