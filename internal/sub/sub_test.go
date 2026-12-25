@@ -74,6 +74,43 @@ func TestDuplicateTagsGetSuffix(t *testing.T) {
 	}
 }
 
+func TestParseNaive(t *testing.T) {
+	link := "naive+https://user1:p%40ss@naive.example.com:443?sni=naive.example.com#Naive-01"
+	res := Parse(link)
+	if len(res.Nodes) != 1 {
+		t.Fatalf("naive 链接应能解析：跳过 %d，错误 %v", res.Skipped, res.Errs)
+	}
+	n := res.Nodes[0]
+	if n.Type != "naive" {
+		t.Errorf("类型应为 naive，实际 %s", n.Type)
+	}
+	if !n.NeedsMihomo() {
+		t.Errorf("naive 节点应标记为只有 mihomo 能用")
+	}
+	if n.Outbound["username"] != "user1" {
+		t.Errorf("用户名解析不对：%v", n.Outbound["username"])
+	}
+	if n.Outbound["password"] != "p@ss" {
+		t.Errorf("密码没做 URL 解码：%v", n.Outbound["password"])
+	}
+	tlsObj, ok := n.Outbound["tls"].(map[string]any)
+	if !ok || tlsObj["server_name"] != "naive.example.com" {
+		t.Errorf("tls 参数不对：%v", n.Outbound["tls"])
+	}
+}
+
+func TestParseNaiveQuicAndBare(t *testing.T) {
+	res := Parse("naive+quic://u:p@1.2.3.4:8443#Q\nnaive://u2:p2@5.6.7.8:443#B")
+	if len(res.Nodes) != 2 {
+		t.Fatalf("应解析出 2 个 naive 节点，实际 %d（%v）", len(res.Nodes), res.Errs)
+	}
+	for _, n := range res.Nodes {
+		if n.Type != "naive" {
+			t.Errorf("%s 类型不对：%s", n.Tag, n.Type)
+		}
+	}
+}
+
 func TestUnsupportedAndBadLines(t *testing.T) {
 	res := Parse("http://example.com/x\n这不是链接\nss://bad")
 	if len(res.Nodes) != 0 {
