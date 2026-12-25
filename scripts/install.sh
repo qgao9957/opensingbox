@@ -4,7 +4,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
 #   sh install.sh --port 3323
 #
-# 组装内容：sing-box 内核（官方发行版）+ zashboard 前端（官方发行版）+ opensingbox 面板（本仓库发行版）。
+# 组装内容：sing-box / mihomo 内核（官方发行版，可在面板里切换）+ zashboard 前端（官方发行版）
+#         + opensingbox 面板（本仓库发行版）。
 # 支持 OpenWrt（procd）与 Debian / Ubuntu（systemd），x86_64 与 aarch64。
 set -eu
 
@@ -15,6 +16,8 @@ MIRROR="${OPENSINGBOX_MIRROR:-}"          # 可选加速前缀，如 https://ghf
 PORT=""
 PANEL_FILE=""                              # 离线安装：本地面板二进制
 SINGBOX_FILE=""                            # 离线安装：本地 sing-box 二进制
+MIHOMO_FILE=""                             # 离线安装：本地 mihomo 二进制
+CORE=""                                    # 默认内核：sing-box / mihomo
 SKIP_DEPS=0
 NO_SERVICE=0
 VERSION=""                                 # 面板版本，默认取最新发行版
@@ -28,6 +31,8 @@ opensingbox 安装脚本
   --mirror URL      GitHub 加速前缀，例如 https://ghfast.top
   --panel-file F    使用本地面板二进制（离线安装）
   --singbox-file F  使用本地 sing-box 二进制（离线安装）
+  --mihomo-file F   使用本地 mihomo 二进制（离线安装）
+  --core NAME       默认内核 sing-box（默认）或 mihomo，装好后也能在面板里切换
   --skip-deps       跳过系统依赖安装
   --skip-ruleset    跳过 GeoSite / GeoIP 规则集更新
   --no-service      只铺文件，不安装/启动服务（调试用）
@@ -49,6 +54,9 @@ while [ $# -gt 0 ]; do
     --mirror=*) MIRROR="${1#*=}"; shift ;;
     --panel-file) PANEL_FILE="${2:-}"; shift 2 || die "--panel-file 需要一个值" ;;
     --singbox-file) SINGBOX_FILE="${2:-}"; shift 2 || die "--singbox-file 需要一个值" ;;
+    --mihomo-file) MIHOMO_FILE="${2:-}"; shift 2 || die "--mihomo-file 需要一个值" ;;
+    --core) CORE="${2:-}"; shift 2 || die "--core 需要一个值" ;;
+    --core=*) CORE="${1#*=}"; shift ;;
     --skip-deps) SKIP_DEPS=1; shift ;;
     --skip-ruleset) SKIP_RULESET=1; shift ;;
     --no-service) NO_SERVICE=1; shift ;;
@@ -56,6 +64,12 @@ while [ $# -gt 0 ]; do
     *) die "不认识的参数：$1（用 --help 看用法）" ;;
   esac
 done
+
+case "${CORE:-sing-box}" in
+  sing-box|mihomo) ;;
+  *) die "--core 只能是 sing-box 或 mihomo" ;;
+esac
+CORE="${CORE:-sing-box}"
 
 [ "$(id -u)" = "0" ] || die "请用 root 运行（OpenWrt 直接 root，Debian/Ubuntu 用 sudo）"
 
@@ -161,6 +175,9 @@ SB_VER="$(latest_tag SagerNet/sing-box 2>/dev/null || true)"
 [ -n "$SB_VER" ] || SB_VER="v1.14.11"
 SB_NUM="${SB_VER#v}"
 
+MH_VER="$(latest_tag MetaCubeX/mihomo 2>/dev/null || true)"
+[ -n "$MH_VER" ] || MH_VER="v1.19.36"
+
 # ---------- 目录 ----------
 mkdir -p "$ROOT/bin" "$ROOT/data" "$ROOT/logs" "$ROOT/panel/web" "$ROOT/tmp"
 umask 022
@@ -187,6 +204,31 @@ fi
 chmod 755 "$TMP/sing-box"
 "$TMP/sing-box" version >/dev/null 2>&1 || die "sing-box 跑不起来，架构可能不匹配"
 install -m 755 "$TMP/sing-box" "$ROOT/bin/sing-box"
+
+# ---------- mihomo（可选内核） ----------
+if [ -n "$MIHOMO_FILE" ]; then
+  [ -f "$MIHOMO_FILE" ] || die "找不到 $MIHOMO_FILE"
+  log "使用本地 mihomo：$MIHOMO_FILE"
+  install -m 755 "$MIHOMO_FILE" "$ROOT/bin/mihomo" || die "复制 mihomo 失败"
+elif [ "${CORE:-sing-box}" = "mihomo" ] || [ "${OPENSINGBOX_WITH_MIHOMO:-1}" = "1" ]; then
+  log "下载 mihomo $MH_VER（linux-$ARCH）"
+  if gh_file "https://github.com/MetaCubeX/mihomo/releases/download/$MH_VER/mihomo-linux-$ARCH-$MH_VER.gz" "$TMP/mihomo.gz"; then
+    gunzip -c "$TMP/mihomo.gz" > "$TMP/mihomo" 2>/dev/null || { gunzip -f "$TMP/mihomo.gz" && cp "$TMP/mihomo.gz" "$TMP/mihomo"; }
+    chmod 755 "$TMP/mihomo"
+    if "$TMP/mihomo" -v >/dev/null 2>&1; then
+      install -m 755 "$TMP/mihomo" "$ROOT/bin/mihomo"
+      log "mihomo 就绪：$("$ROOT/bin/mihomo" -v 2>/dev/null | tail -1)"
+    else
+      [ "$CORE" = "mihomo" ] && die "mihomo 跑不起来，架构可能不匹配"
+      warn "mihomo 二进制不可用，已跳过（只用 sing-box）"
+    fi
+  else
+    [ "$CORE" = "mihomo" ] && die "mihomo 下载失败，可以加 --mirror https://ghfast.top 重试"
+    warn "mihomo 下载失败，先只装 sing-box（之后可重新运行脚本补装，或在面板里切换）"
+  fi
+else
+  log "按 OPENSINGBOX_WITH_MIHOMO=0 跳过 mihomo"
+fi
 
 # ---------- opensingbox 面板 ----------
 if [ -n "$PANEL_FILE" ]; then
@@ -259,7 +301,7 @@ fi
 # ---------- 设置与配置 ----------
 if [ ! -f "$ROOT/data/settings.json" ]; then
   [ -n "$PORT" ] || PORT=3323
-  printf '{\n  "version": 1,\n  "panel_port": %s,\n  "password_hash": "",\n  "password_salt": "",\n  "core": "sing-box",\n  "sub_url": "",\n  "sub_updated": "",\n  "selected": "",\n  "nodes": [],\n  "dns": {"direct": "223.5.5.5", "proxy": "https://1.1.1.1/dns-query"},\n  "tun": {"address": "172.19.0.1/30", "stack": "gvisor", "mtu": 9000}\n}\n' "$PORT" > "$ROOT/data/settings.json"
+  printf '{\n  "version": 1,\n  "panel_port": %s,\n  "password_hash": "",\n  "password_salt": "",\n  "core": "%s",\n  "sub_url": "",\n  "sub_updated": "",\n  "selected": "",\n  "nodes": [],\n  "dns": {"direct": "223.5.5.5", "proxy": "https://1.1.1.1/dns-query"},\n  "tun": {"address": "172.19.0.1/30", "stack": "gvisor", "mtu": 9000}\n}\n' "$PORT" "$CORE" > "$ROOT/data/settings.json"
   chmod 600 "$ROOT/data/settings.json"
   log "写入默认设置，面板端口 $PORT"
 else
@@ -268,7 +310,7 @@ fi
 
 export OPENSINGBOX_ROOT="$ROOT"
 "$ROOT/bin/opensingbox" config render >/dev/null || die "生成配置失败"
-log "配置生成并校验通过"
+log "配置生成并校验通过（$CORE）"
 
 # ---------- 服务 ----------
 PANEL_PORT="$("$ROOT/bin/opensingbox" port 2>/dev/null || echo 3323)"
@@ -276,7 +318,7 @@ PANEL_PORT="$("$ROOT/bin/opensingbox" port 2>/dev/null || echo 3323)"
 install_systemd() {
   cat > /etc/systemd/system/opensingbox.service <<EOF
 [Unit]
-Description=opensingbox core (sing-box)
+Description=opensingbox core ($CORE)
 Documentation=https://github.com/$OWNER/$REPO
 After=network-online.target nss-lookup.target
 Wants=network-online.target
@@ -284,8 +326,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment=OPENSINGBOX_ROOT=$ROOT
-ExecStart=$ROOT/bin/sing-box run -c $ROOT/data/sing-box.json
-Restart=always
+# 由 opensingbox 自己按当前设置选内核（sing-box / mihomo）并拉起，切换内核不用改本文件
+ExecStart=$ROOT/bin/opensingbox core run
+Restart=on-failure
 RestartSec=3
 LimitNOFILE=1048576
 
@@ -317,14 +360,14 @@ EOF
 install_openwrt() {
   cat > /etc/init.d/opensingbox <<EOF
 #!/bin/sh /etc/rc.common
-# opensingbox core (sing-box)
+# opensingbox core ($CORE)，实际内核由设置决定
 USE_PROCD=1
 START=99
 STOP=10
 
 start_service() {
 	procd_open_instance core
-	procd_set_param command $ROOT/bin/sing-box run -c $ROOT/data/sing-box.json
+	procd_set_param command $ROOT/bin/opensingbox core run
 	procd_set_param env OPENSINGBOX_ROOT=$ROOT
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
@@ -375,15 +418,22 @@ fi
 # ---------- 结束提示 ----------
 LANIP="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
 [ -n "${LANIP:-}" ] || LANIP="<本机地址>"
+HAVE_MH=0
+[ -x "$ROOT/bin/mihomo" ] && HAVE_MH=1
 cat <<EOF
 
 opensingbox $VERSION 安装完成
 
   面板地址 : http://$LANIP:$PANEL_PORT
   首次打开 : 设置面板密码（至少 6 位）
+  当前内核 : $CORE
+  切换内核 : opensingbox core use mihomo（naive 协议只有 mihomo 能用）
   命令行   : opensingbox status / port / sub <订阅链接> / core restart
   内核日志 : $ROOT/logs/core.log
 
 提醒：面板是 HTTP 且以 root 运行，不要直接把面板端口暴露到公网；
 需要远程访问请走 VPN 或 SSH 隧道。
 EOF
+if [ "$HAVE_MH" = "0" ]; then
+  warn "这次没装成 mihomo，面板里切到 mihomo 会报「没有安装」；重跑一次脚本即可补装"
+fi
