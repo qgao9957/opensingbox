@@ -24,6 +24,12 @@ on:
 permissions:
   contents: read
 
+# 和 release.yml 用同一个 group：打 tag 时两个 workflow 都要往同一个 Release 传文件，
+# 同时跑会撞「Release 已存在」的 422，这里让它们排队
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   VERSION: ${{ github.event.inputs.version || github.ref_name }}
 
