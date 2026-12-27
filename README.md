@@ -70,6 +70,21 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 
 安装时会把 sing-box 和 mihomo 两个内核都下下来；只想装 sing-box 可以加环境变量 `OPENSINGBOX_WITH_MIHOMO=0`。
 
+### 用 OpenWrt 软件包装（.ipk / .apk）
+
+不想跑脚本，可以直接装包：
+
+```sh
+# 24.10 及更早（opkg）
+opkg install opensingbox_0.1.0-1_x86_64.ipk
+
+# 25.12 及以后（apk）
+apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64.apk
+```
+
+包里只有面板+服务脚本（约 3MB），内核装完自动下载；也可以手动 `opensingbox fetch-core --core both --all`。
+包的产出方式、架构对照、签名与自打包见 [`openwrt/README.md`](openwrt/README.md)。
+
 ## 面板
 
 自带控制台是一个单页应用，左侧导航分五页：
@@ -131,6 +146,7 @@ opensingbox core status     # 当前内核、节点数、其中 naive 类节点�
 opensingbox core use mihomo # 切到 mihomo（配置自动重生成并重启内核）
 opensingbox core restart    # 重启内核
 opensingbox config render   # 只生成并校验配置
+opensingbox fetch-core      # 下载内核/前端/规则集（软件包装完第一次要跑）
 opensingbox logs            # 看内核日志末尾
 ```
 
@@ -325,8 +341,8 @@ opensingbox sub url           # 打印对外订阅地址
 | 系统 | 状态 | 说明 |
 | --- | --- | --- |
 | Debian / Ubuntu | ✅ | systemd，自动补 nftables、iproute2、ca-certificates |
-| OpenWrt（opkg） | ✅ | procd 服务，自动补 kmod-tun、ip-full；内核自动换成官方 **musl 静态包**（glibc 包在 musl 上起不来） |
-| OpenWrt 衍生（apk） | ✅ | 如 OpenWrt 24.10+ / ImmortalWrt，用 apk 装依赖 |
+| OpenWrt 21.02 ~ 24.10（opkg） | ✅ | procd 服务，自动补 kmod-tun、ip-full；内核自动换成官方 **musl 静态包**（glibc 包在 musl 上起不来） |
+| OpenWrt 25.12 及以后（apk） | ✅ | 包管理器换成 apk-tools 3，脚本兼容；也可以直接装 `.apk` 软件包 |
 | Alpine 等其它 Linux | ⚠️ | 有 systemd 或 procd 才能装服务；否则用 `--no-service` 手动起 |
 | 容器 / WSL | ⚠️ | 无 systemd 时用 `OPENSINGBOX_INIT=systemd --no-service` 调试，TUN 需要 `--privileged` |
 | macOS / Windows | ❌ | 不做支持，直接跑 sing-box 官方客户端 |
@@ -357,6 +373,9 @@ go build -trimpath -ldflags "-s -w" -o opensingbox ./cmd/opensingbox
 ```
 
 Go 1.21+，纯标准库，没有第三方依赖。
+
+出 OpenWrt 软件包（.ipk / .apk）见 [`openwrt/README.md`](openwrt/README.md)：`scripts/mkipk.sh` 不打 SDK 就能出 ipk，
+`.github/workflows/openwrt-package.yml` 用官方 SDK 一次出 23.05 / 24.10 的 ipk 与 25.12 的 apk（x86_64 + aarch64）。
 
 ## 改成你自己的名字发行
 
