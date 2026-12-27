@@ -2,6 +2,25 @@
 
 ## 未发布
 
+**OpenWrt 软件包：.ipk 与 .apk**
+
+- 新增 `openwrt/` 包定义（`Makefile` + init 脚本 + uci 配置 + uci-defaults），23.05 / 24.10 的 SDK
+  打出来是 `.ipk`，25.12 及以后打出来是 `.apk`（apk-tools 3 的 ADB 格式），架构覆盖 x86_64 与 aarch64。
+- 包内只放面板（约 3MB）与服务脚本，sing-box / mihomo 内核（合计约 150MB）不进包：
+  装完首次启动时 `/etc/init.d/opensingbox` 发现内核缺失，后台跑 `opensingbox fetch-core` 下载，
+  下完自动拉起内核服务，日志 `/var/log/opensingbox-fetch.log`。
+- 新增命令 `opensingbox fetch-core`：按当前系统自动选包（OpenWrt 用官方 `-musl` 静态包，
+  其它系统用 glibc 包），支持 `--core sing-box|mihomo|both`、`--web`、`--ruleset`、`--all`、`--force`、
+  `--mirror`。内核版本常量 `v1.14.11` / `v1.19.36` 集中在这个文件里。
+- 新增 `scripts/mkipk.sh`：不装 SDK 也能出 `.ipk`。`OPENSINGBOX_DEPS` 可覆盖依赖（留空不带依赖）。
+- 新增 `.github/workflows/openwrt-package.yml`：手动触发或打 tag，出 6 个包
+  （23.05.5 / 24.10.5 的 ipk，25.12.7 的 apk，各 x86_64 与 aarch64）。
+- 踩坑修正：OpenWrt 的 `.ipk` 是「外层 gzip 的 tar，内含 `debian-binary` + `data.tar.gz` + `control.tar.gz`」，
+  不是 Debian 的 ar 归档；用 `ar rc` 打出来的包 opkg 报 `Malformed package file`。
+- 依赖为空时 `control` 里会留一个空行，导致字段被截断，打包脚本已过滤。
+- 文档：新增 `openwrt/README.md`（包结构、两代包管理器安装命令、签名、自打包、实测记录）；
+  主 README 修正「OpenWrt 24.10+ 用 apk」的错误说法（24.10 仍 opkg，25.12 才换 apk）。
+
 **OpenWrt 安装修正：改用 musl 静态包**
 
 - 修掉一个会让 OpenWrt 装机直接失败的问题：脚本原先一律下载官方 `linux-<arch>` 包，而 1.14 的 glibc 包
