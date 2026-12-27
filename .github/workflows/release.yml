@@ -1,13 +1,17 @@
 name: release
 
+# 打 v* 标签（或手动 Run workflow 填 tag）后：
+#   · 交叉编译 linux-amd64 / linux-arm64 面板二进制
+#   · 创建 GitHub Release 并上传 dist/*
+# OpenWrt 的 .ipk / .apk 由另一个 workflow 负责：openwrt-package.yml
+
 on:
   push:
-    branches: ["main"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "要发布的标签，例如 v0.1.0"
+        description: "要发布/重发的标签，例如 v0.1.0"
         required: true
 
 permissions:
@@ -28,47 +32,42 @@ jobs:
           go-version: "1.23"
           cache: true
 
-      - name: 静态检查与测试
-        run: |
-          go vet ./...
-          go test ./... || true
+      - name: 单元测试
+        run: go test ./...
 
       - name: 构建 linux-${{ matrix.arch }}
         env:
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: ${{ matrix.arch }}
-          VERSION: ${{ github.ref_name }}
         run: |
           mkdir -p dist
           go build -trimpath \
-            -ldflags "-s -w -X github.com/qgao9957/opensingbox/internal/panel.Version=${VERSION}" \
+            -ldflags "-s -w -X github.com/qgao9957/opensingbox/internal/panel.Version=${{ github.event.inputs.tag || github.ref_name }}" \
             -o "dist/opensingbox-linux-${{ matrix.arch }}" \
             ./cmd/opensingbox
-          chmod +x "dist/opensingbox-linux-${{ matrix.arch }}"
-          sha256sum "dist/opensingbox-linux-${{ matrix.arch }}" > "dist/opensingbox-linux-${{ matrix.arch }}.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
           name: bin-${{ matrix.arch }}
-          path: dist/*
+          path: dist/opensingbox-linux-${{ matrix.arch }}
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
-      - name: 生成校验和
+      - name: 校验产物
         run: |
-          cd dist
-          ls -l
-          sha256sum * > SHA256SUMS || true
-          cat SHA256SUMS
+          ls -la dist
+          test -x dist/opensingbox-linux-amd64
+          test -x dist/opensingbox-linux-arm64
 
       - uses: softprops/action-gh-release@v2
         with:
@@ -85,7 +84,10 @@ jobs:
             curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/install.sh | sh
             ```
 
-            内核可选：装完默认 sing-box，也可在面板里切到 mihomo（naive 协议只有 mihomo 能跑）。
+            内核可选：装完默认 sing-box，也可在面板里切到 mihomo；两个内核都支持 naive，
+            面板会按实际内核能力自动判定（sing-box 需带 `with_naive_outbound` 的构建，OpenWrt 用 musl 静态包已内置 cronet）。
+
+            OpenWrt 软件包（.ipk / .apk）见 `openwrt/README.md` 与 `openwrt-package` workflow。
 
             组件来源：`sing-box`（SagerNet）、`mihomo`（MetaCubeX）与 `zashboard`（Zephyruso）
             取自各自官方发行版，本仓库只发行自研面板 `opensingbox`。
@@ -97,5 +99,10 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     steps:
-      - name: 说明
-        run: echo "发行完成：安装脚本会从本仓库 releases/latest 取 opensingbox-linux-<arch>"
+      - name: 检查 Release 产物
+        run: |
+          API="https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.event.inputs.tag || github.ref_name }}"
+          echo "$API"
+          curl -fsSL -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" "$API" \
+            | grep -q 'opensingbox-linux-amd64' || { echo "Release 里没有 amd64 二进制"; exit 1; }
+          echo "OK"
