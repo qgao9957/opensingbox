@@ -13,6 +13,12 @@ on:
 permissions:
   contents: write
 
+# 和 openwrt-package 用同一个 group：两个 workflow 都往同一个 Release 传文件，
+# 同时跑会撞「Release 已存在」的 422，这里让它们排队
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -88,7 +94,7 @@ jobs:
             内核可选：装完默认 sing-box，也可在面板里切到 mihomo；两个内核都支持 naive，
             面板会按实际内核能力自动判定（sing-box 需带 `with_naive_outbound` 的构建，OpenWrt 用 musl 静态包已内置 cronet）。
 
-            OpenWrt 软件包（.ipk / .apk）见 `openwrt/README.md` 与 `openwrt-package` workflow。
+            OpenWrt 软件包（.ipk / .apk）与离线依赖 zip（opensingbox-deps-*.zip）见 `openwrt/README.md`。
 
             组件来源：`sing-box`（SagerNet）、`mihomo`（MetaCubeX）与 `zashboard`（Zephyruso）
             取自各自官方发行版，本仓库只发行自研面板 `opensingbox`。
