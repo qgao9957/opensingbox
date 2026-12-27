@@ -1,6 +1,5 @@
 name: apply-patch
 
-# 临时工作流：把 base64 补丁还原到仓库后自动删除自己
 on:
   push:
     branches: [main]
@@ -9,23 +8,34 @@ permissions:
   contents: write
 
 jobs:
-  apply:
+  diag:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: 打补丁并推送
+      - name: 诊断下载、打补丁与推送权限
         run: |
-          set -e
-          curl -fsSL https://aka.doubaocdn.com/s/ZTZQ71iUOG -o /tmp/l6.patch
-          ls -l /tmp/l6.patch
-          git apply --verbose /tmp/l6.patch
-          git config user.name "opensingbox-bot"
-          git config user.email "bot@users.noreply.github.com"
-          git rm -q .github/workflows/apply-patch.yml
-          git add -A
-          git commit -m "feat(openwrt): 支持 .ipk / .apk 软件包安装，新增 fetch-core 子命令"
-          git push origin HEAD:main
-          echo done
+          exec 2>&1
+          {
+            echo "### git log"
+            git log --oneline -3
+            echo "### 下载补丁"
+            if curl -fsSL -o /tmp/l6.patch https://aka.doubaocdn.com/s/ZTZQ71iUOG; then
+              wc -c /tmp/l6.patch
+              head -3 /tmp/l6.patch
+            else
+              echo "CURL_FAIL=$?"
+            fi
+            echo "### apply --check"
+            git apply --check /tmp/l6.patch && echo APPLY_CHECK_OK || echo APPLY_CHECK_FAIL
+            echo "### push 测试"
+            git config user.name "opensingbox-bot"
+            git config user.email "bot@users.noreply.github.com"
+            if git commit --allow-empty -qm "chore: 推送权限测试" && git push origin HEAD:main; then
+              echo PUSH_OK
+            else
+              echo PUSH_FAIL
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
