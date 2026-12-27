@@ -1,10 +1,9 @@
 name: apply-patch
 
+# 临时工作流：把 base64 补丁还原到仓库后自动删除自己
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/apply-patch.yml"
 
 permissions:
   contents: write
@@ -29,3 +28,4 @@ jobs:
           git add -A
           git commit -m "feat(openwrt): 支持 .ipk / .apk 软件包安装，新增 fetch-core 子命令"
           git push origin HEAD:main
+          echo done
