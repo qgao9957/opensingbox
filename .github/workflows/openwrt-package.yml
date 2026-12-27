@@ -1,0 +1,133 @@
+name: openwrt-package
+
+# 产出 OpenWrt 软件包：
+#   · opkg 时代（23.05 / 24.10）→ .ipk
+#   · apk 时代（25.12 及以后）→ .apk
+# 每代都出 x86_64 与 aarch64_generic 两种架构。
+#
+# 触发：手动 Run workflow（填版本号），或打 v* 标签。
+# 产物在本次运行的 Artifacts 里，按 pkg-ipk-<arch> / pkg-apk-<arch> 分组。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（不带 v），例如 0.1.0"
+        required: true
+        default: "0.1.0"
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ github.event.inputs.version || github.ref_name }}
+
+jobs:
+  # 1) 先出静态面板二进制（CGO 关掉，musl 环境可直接跑）
+  bins:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+
+      - name: 构建 linux-${{ matrix.arch }}
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p dist
+          go build -trimpath \
+            -ldflags "-s -w -X github.com/qgao9957/opensingbox/internal/panel.Version=${VERSION}" \
+            -o "dist/opensingbox-linux-${{ matrix.arch }}" \
+            ./cmd/opensingbox
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: dist/opensingbox-linux-${{ matrix.arch }}
+
+  # 2) 用对应版本的 OpenWrt SDK 打 .ipk / .apk
+  package:
+    needs: bins
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sdk: "23.05.5", target: "x86",   subtarget: "64",    arch: "amd64", fmt: "ipk" }
+          - { sdk: "23.05.5", target: "armsr", subtarget: "armv8", arch: "arm64", fmt: "ipk" }
+          - { sdk: "24.10.5", target: "x86",   subtarget: "64",    arch: "amd64", fmt: "ipk" }
+          - { sdk: "24.10.5", target: "armsr", subtarget: "armv8", arch: "arm64", fmt: "ipk" }
+          - { sdk: "25.12.7", target: "x86",   subtarget: "64",    arch: "amd64", fmt: "apk" }
+          - { sdk: "25.12.7", target: "armsr", subtarget: "armv8", arch: "arm64", fmt: "apk" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: dist
+
+      - name: 装 zstd（25.12 SDK 是 tar.zst）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+
+      - name: 下载 OpenWrt ${{ matrix.sdk }} SDK
+        run: |
+          BASE="https://downloads.openwrt.org/releases/${{ matrix.sdk }}/targets/${{ matrix.target }}/${{ matrix.subtarget }}/"
+          FILE=$(curl -fsSL "$BASE" | grep -o 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.\(xz\|zst\)' | head -1)
+          echo "SDK: $FILE"
+          curl -fsSL -o /tmp/sdk.tar "$BASE$FILE"
+          mkdir -p /tmp/sdk
+          case "$FILE" in
+            *.tar.zst) tar --zstd -xf /tmp/sdk.tar -C /tmp/sdk ;;
+            *.tar.xz)  tar -xJf /tmp/sdk.tar -C /tmp/sdk ;;
+          esac
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          echo "SDK_DIR=$SDK" >> "$GITHUB_ENV"
+
+      - name: 放进包定义并编译
+        run: |
+          # SDK 容器里缺 ncurses 时 make 会在 prereq 检查处停下，
+          # 而打预编译包不需要 menuconfig，直接标记已检查
+          mkdir -p "$SDK_DIR/staging_dir/host"
+          touch "$SDK_DIR/staging_dir/host/.prereq-build"
+
+          cp -r openwrt "$SDK_DIR/package/opensingbox"
+          cd "$SDK_DIR"
+          make defconfig >/dev/null 2>&1 || true
+          make package/opensingbox/compile V=s \
+            PKG_VERSION="${VERSION#v}" \
+            OPENSINGBOX_BIN="$GITHUB_WORKSPACE/dist/opensingbox-linux-${{ matrix.arch }}"
+
+      - name: 收集产物
+        run: |
+          mkdir -p out
+          set -e
+          for f in $(find "$SDK_DIR/bin/packages" -name 'opensingbox*.ipk' -o -name 'opensingbox*.apk'); do
+            base=$(basename "$f")
+            pkgarch=$(basename "$(dirname "$(dirname "$f")")")
+            case "$base" in
+              *.ipk) cp "$f" "out/opensingbox_${VERSION#v}-1_${pkgarch}.ipk" ;;
+              *.apk) cp "$f" "out/opensingbox-${VERSION#v}-r1-${pkgarch}.apk" ;;
+            esac
+          done
+          ls -la out
+          test -n "$(ls -A out)" || { echo "没有产出任何包"; exit 1; }
+          sha256sum out/* > out/SHA256SUMS
+          cat out/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.fmt }}-${{ matrix.target }}-${{ matrix.subtarget }}
+          path: out/*
