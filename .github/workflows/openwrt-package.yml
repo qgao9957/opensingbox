@@ -5,8 +5,11 @@ name: openwrt-package
 #   · apk 时代（25.12 及以后）→ .apk
 # 每代都出 x86_64 与 aarch64_generic 两种架构。
 #
-# 触发：手动 Run workflow（填版本号），或打 v* 标签。
-# 产物在本次运行的 Artifacts 里，按 pkg-ipk-<arch> / pkg-apk-<arch> 分组。
+# 另外每份包都配一个「本体 + 全部依赖」的离线 zip（opensingbox-deps-*.zip），
+# 打在同一个 job 里，产物和包放在一起。
+#
+# 触发：手动 Run workflow（填版本号），或打 v* 标签（标签会把包和 zip 一起传到 Release）。
+# 产物在本次运行的 Artifacts 里，按 pkg-ipk-<target>-<subtarget> / pkg-apk-... 分组。
 
 on:
   workflow_dispatch:
@@ -65,12 +68,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { sdk: "23.05.5", target: "x86",   subtarget: "64",    arch: "amd64", fmt: "ipk" }
-          - { sdk: "23.05.5", target: "armsr", subtarget: "armv8", arch: "arm64", fmt: "ipk" }
-          - { sdk: "24.10.5", target: "x86",   subtarget: "64",    arch: "amd64", fmt: "ipk" }
-          - { sdk: "24.10.5", target: "armsr", subtarget: "armv8", arch: "arm64", fmt: "ipk" }
-          - { sdk: "25.12.7", target: "x86",   subtarget: "64",    arch: "amd64", fmt: "apk" }
-          - { sdk: "25.12.7", target: "armsr", subtarget: "armv8", arch: "arm64", fmt: "apk" }
+          - { sdk: "23.05.5", target: "x86",   subtarget: "64",    arch: "amd64", pkgarch: "x86_64",           fmt: "ipk" }
+          - { sdk: "23.05.5", target: "armsr", subtarget: "armv8", arch: "arm64", pkgarch: "aarch64_generic",  fmt: "ipk" }
+          - { sdk: "24.10.5", target: "x86",   subtarget: "64",    arch: "amd64", pkgarch: "x86_64",           fmt: "ipk" }
+          - { sdk: "24.10.5", target: "armsr", subtarget: "armv8", arch: "arm64", pkgarch: "aarch64_generic",  fmt: "ipk" }
+          - { sdk: "25.12.7", target: "x86",   subtarget: "64",    arch: "amd64", pkgarch: "x86_64",           fmt: "apk" }
+          - { sdk: "25.12.7", target: "armsr", subtarget: "armv8", arch: "arm64", pkgarch: "aarch64_generic",  fmt: "apk" }
     steps:
       - uses: actions/checkout@v4
 
@@ -127,7 +130,52 @@ jobs:
           sha256sum out/* > out/SHA256SUMS
           cat out/SHA256SUMS
 
+      # 把 opensingbox 本体 + 全部依赖打进一个 zip，路由器断网也能装
+      - name: 收集依赖闭包打离线 zip
+        run: |
+          set -e
+          # apk 的索引是二进制 ADB，只有 apk-tools 3 能算闭包；SDK 里自带的 host apk 正好可用
+          export PATH="$SDK_DIR/staging_dir/host/bin:$PATH"
+          PKG=$(ls out/opensingbox*.${{ matrix.fmt }} | head -1)
+          echo "本体：$PKG"
+          python3 scripts/mkdeps.py \
+            --fmt ${{ matrix.fmt }} \
+            --release ${{ matrix.sdk }} \
+            --target ${{ matrix.target }} \
+            --subtarget ${{ matrix.subtarget }} \
+            --arch ${{ matrix.pkgarch }} \
+            --pkg "$PKG" \
+            --out out
+          ls -lh out/*.zip
+
       - uses: actions/upload-artifact@v4
         with:
           name: pkg-${{ matrix.fmt }}-${{ matrix.target }}-${{ matrix.subtarget }}
           path: out/*
+
+  # 打 v* 标签时，把包和离线 zip 一起丢到这次 Release 里
+  attach:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: 汇到一个目录
+        run: |
+          mkdir -p rel
+          find artifacts -name 'opensingbox-deps-*.zip' -exec cp {} rel/ \;
+          find artifacts -name '*.ipk' -exec cp {} rel/ \;
+          find artifacts -name '*.apk' -exec cp {} rel/ \;
+          ls -l rel
+          test -n "$(ls -A rel)" || { echo "没有可上传的包"; exit 1; }
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: rel/*
+          fail_on_unmatched_files: true

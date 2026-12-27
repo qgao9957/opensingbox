@@ -80,7 +80,7 @@ endef
 define Package/opensingbox/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
-	/etc/uci-defaults/90-opensingbox || true
+	[ -x /etc/uci-defaults/90-opensingbox ] && /etc/uci-defaults/90-opensingbox || true
 }
 exit 0
 endef
