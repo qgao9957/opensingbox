@@ -7,7 +7,7 @@ OpenWrt 从 25.12 开始把包管理器从 opkg 换成了 apk，包格式也随�
 | 21.02 ~ 24.10 | opkg | `.ipk` | `opensingbox_<版本>-1_<架构>.ipk` |
 | 25.12 及以后 | apk (apk-tools 3) | `.apk` | `opensingbox-<版本>-r1-<架构>.apk` |
 
-> `.apk` 不是 tar.gz，而是 apk-tools 3 的 ADB 容器（文件头是 `ADBd`），**手工拼不出来**，必须用 OpenWrt SDK 里的 `apk mkpkg` 打。`.ipk` 就是标准的 ar 归档，可以手工打。
+> `.apk` 不是 tar.gz，而是 apk-tools 3 的 ADB 容器（文件头是 `ADBd`），**手工拼不出来**，必须用 OpenWrt SDK 里的 `apk mkpkg` 打。`.ipk` 是外层 gzip 的 tar（里面有 `debian-binary` + `data.tar.gz` + `control.tar.gz`，不是 Debian 那种 ar 归档），纯脚本就能打。
 
 ## 包里面有什么
 
@@ -81,6 +81,68 @@ apk add /tmp/opensingbox-signed.apk
 依赖（`ca-bundle kmod-tun ip-full nftables tc kmod-ifb kmod-sched-core`）由包管理器自动装；
 其中 `nftables` 给 sing-box 的 `auto_route` 用，`tc` 和两个 kmod 给按 IP 段限速用。
 
+## 离线依赖包（zip）
+
+路由器连不上外网、或者不想让它自己出去拉包时，用离线包：一个 zip 里装着 opensingbox 本体
+加它全部依赖（含 `kmod-tun` / `kmod-ifb` / `kmod-sched-core` / `tc-full` / `nftables-json`
+这些内核模块和工具）。
+
+Release 页里对应两个文件：
+
+| 文件 | 给谁用 |
+| --- | --- |
+| `opensingbox-deps-ipk-<架构>.zip` | 21.02 ~ 24.10（opkg） |
+| `opensingbox-deps-apk-<架构>.zip` | 25.12 及以后（apk） |
+
+两种格式的 zip 结构一样：
+
+```
+install.sh                        ← 在路由器上直接跑
+manifest.txt                      ← 清单：包名 / 版本 / 说明
+opensingbox_0.1.0-1_x86_64.ipk    ← 本体
+deps/*.ipk                        ← 依赖闭包（27 个，含传递依赖）
+```
+
+用法：
+
+```sh
+scp opensingbox-deps-ipk-x86_64.zip root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+cd /tmp && unzip opensingbox-deps-ipk-x86_64.zip -d osb && cd osb && sh install.sh
+```
+
+`install.sh` 就是先装依赖再装本体，两句等价命令：
+
+```sh
+opkg install --force-reinstall deps/*.ipk && opkg install --force-reinstall opensingbox_*.ipk
+apk  add    --allow-untrusted            deps/*.apk && apk add --allow-untrusted opensingbox-*.apk
+```
+
+自己打一个：
+
+```sh
+# ipk：不需要任何 OpenWrt 工具，直接读官方 Packages 索引算闭包
+python3 scripts/mkdeps.py --fmt ipk --release 24.10.5 --target x86 --subtarget 64 \
+  --arch x86_64 --out out --pkg out/opensingbox_0.1.0-1_x86_64.ipk
+
+# apk：索引是二进制 ADB，只能用 apk-tools 3 算闭包（SDK 里的 host apk 就行）
+export PATH=$SDK/staging_dir/host/bin:$PATH
+python3 scripts/mkdeps.py --fmt apk --release 25.12.7 --target x86 --subtarget 64 \
+  --arch x86_64 --out out --pkg out/opensingbox-0.1.0-r1.apk
+```
+
+几个要点：
+
+- **依赖包和固件版本严格绑定**。`kmod-*` 依赖 `kernel (= 6.6.119~...)` 这种精确版本，
+  24.10.5 的 zip 只能装 24.10.5 的固件；连小版本升级（24.10.4 → 24.10.5）都要重新下。
+- 默认不带 `kernel` / `libc` / `libgcc1`：这些是固件自带的，塞进去反而会撞版本。
+- 虚拟包钉成完整版：`tc` → `tc-full`（`tc-tiny` / `tc-bpf` 没有 htb 队列，限速会失效），
+  `nftables` → `nftables-json`。apk 的 solver 默认会挑 `tc-tiny`，所以必须显式点名。
+- 内核模块在 `kmods/<内核版本-1-哈希>/` 子目录里，脚本自己抓目录列表找版本号，换固件不用改代码。
+- 实测：24.10.5 的 27 个 ipk 在官方 rootfs 的 chroot 里一次 `opkg install` 全部装完（含 opensingbox），
+  `S95opensingbox-panel` / `S96opensingbox` 自启就位；25.12.7 的 26 个 apk 同样一次装完，
+  `opensingbox version` 正常输出。两种都产出了 4MB 左右的 zip。
+
 ## 卸载
 
 ```sh
@@ -140,6 +202,9 @@ SDK 打包时会报 `Package opensingbox is missing dependencies for the followi
 | `pkg-apk-x86-64` | 25.12.7 的 x86_64 apk |
 | `pkg-apk-armsr-armv8` | 25.12.7 的 aarch64 apk |
 
+每个 artifact 里除了包本体，还有一个 `opensingbox-deps-<fmt>-<架构>.zip`（本体 + 全部依赖）。
+打 `v*` 标签触发时，这些包和 zip 会一起上传到这次 Release（`attach` job）。
+
 ## 已验证
 
 拿 OpenWrt 官方 rootfs 在 chroot 里跑（真 musl + busybox + uci + procd 环境）：
@@ -155,6 +220,15 @@ SDK 打包时会报 `Package opensingbox is missing dependencies for the followi
 - `opensingbox-0.1.0-r1.apk` 结构、依赖、conffiles 正确，`apk verify --allow-untrusted` OK，`apk adbdump` 能列出全部 15 条路径；
 - 包内容解到真 rootfs 后二进制直接跑起来，面板监听 `0.0.0.0:3323`，`/login` 返回 200；
 - `/etc/uci-defaults/90-opensingbox` 执行后 rc.d 接线正确。
+
+**离线依赖 zip**
+
+- 24.10.5：`opensingbox-deps-ipk-x86_64.zip`（4.5MB，27 个依赖）解到 rootfs 后一次 `opkg install *.ipk` 全装完，
+  `Configuring opensingbox.` 有输出，`S95/S96` 就位，`opensingbox status` 认出 `服务管理: openwrt`；
+- 25.12.7：`opensingbox-deps-apk-x86_64.zip`（4.5MB，26 个依赖）一次 `apk add --allow-untrusted *.apk` 全装完，
+  `OK: 19.8 MiB in 145 packages`，`opensingbox version` 正常；
+- 闭包里 `tc` 落到 `tc-full`、`nftables` 落到 `nftables-json`（apk 的 solver 默认给 `tc-tiny` / `nftables-nojson`，
+  那两个缺 htb 队列和 json 支持，限速/规则会残废，所以脚本里显式点名）。
 
 **fetch-core 全流程**（本机实跑，下到 `/tmp/fc`）
 
