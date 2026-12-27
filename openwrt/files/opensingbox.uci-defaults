@@ -1,0 +1,20 @@
+#!/bin/sh
+# 安装后首次初始化：建目录、给权限、把服务设成开机自启。
+# 由包 postinst 调用，也会被 /etc/uci-defaults 机制在首次启动时自动执行一次。
+
+ROOT=$(uci -q get opensingbox.main.root || echo /opt/opensingbox)
+
+mkdir -p "$ROOT/bin" "$ROOT/data/ruleset" "$ROOT/logs" "$ROOT/panel/web"
+chmod 755 "$ROOT" "$ROOT/bin" "$ROOT/panel" 2>/dev/null
+chmod 700 "$ROOT/data" 2>/dev/null
+chmod 755 "$ROOT/data/ruleset" "$ROOT/logs" 2>/dev/null
+
+# 日志文件放在 /var/log，方便 logread 之外直接看
+mkdir -p /var/lock /var/log
+touch /var/log/opensingbox-fetch.log
+
+# 开机自启（面板先起，内核后起）
+/etc/init.d/opensingbox-panel enable
+/etc/init.d/opensingbox enable
+
+exit 0

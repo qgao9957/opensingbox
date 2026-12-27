@@ -1,0 +1,45 @@
+#!/bin/sh /etc/rc.common
+# opensingbox 面板服务（默认端口 3323）
+#
+# 面板先于内核启动（START 比内核小），这样内核还没下完时
+# 也能从面板看到状态、改设置、触发重新下载。
+
+START=95
+STOP=11
+USE_PROCD=1
+
+ROOT_DEFAULT=/opt/opensingbox
+
+start_service() {
+	config_load opensingbox
+
+	local root enabled
+	config_get root main root "$ROOT_DEFAULT"
+	config_get_bool enabled main enabled 1
+
+	[ "$enabled" = "1" ] || {
+		logger -t opensingbox "面板已关闭（enabled=0）"
+		return 0
+	}
+
+	export OPENSINGBOX_ROOT="$root"
+	export OPENSINGBOX_INIT=openwrt
+
+	[ -x "$root/bin/opensingbox" ] || {
+		logger -t opensingbox "面板程序缺失：$root/bin/opensingbox"
+		return 1
+	}
+
+	procd_open_instance panel
+	procd_set_param command "$root/bin/opensingbox" panel
+	procd_set_param env OPENSINGBOX_ROOT="$root" OPENSINGBOX_INIT=openwrt
+	procd_set_param respawn 3600 5 5
+	procd_set_param limits nofile="8192 8192"
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger "opensingbox"
+}
