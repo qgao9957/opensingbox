@@ -9,7 +9,7 @@ name: openwrt-package
 # 打在同一个 job 里，产物和包放在一起。
 #
 # 触发：手动 Run workflow（填版本号），或打 v* 标签（标签会把包和 zip 一起传到 Release）。
-# 产物在本次运行的 Artifacts 里，按 pkg-ipk-<target>-<subtarget> / pkg-apk-... 分组。
+# 产物在本次运行的 Artifacts 里，按 pkg-<固件版本>-<格式>-<target>-<subtarget> 分组。
 
 on:
   workflow_dispatch:
@@ -123,12 +123,13 @@ jobs:
         run: |
           mkdir -p out
           set -e
+          # 同一架构在不同固件版本上的包必须区分开，否则在 Release 里同名互相覆盖
           for f in $(find "$SDK_DIR/bin/packages" -name 'opensingbox*.ipk' -o -name 'opensingbox*.apk'); do
             base=$(basename "$f")
             pkgarch=$(basename "$(dirname "$(dirname "$f")")")
             case "$base" in
-              *.ipk) cp "$f" "out/opensingbox_${VERSION#v}-1_${pkgarch}.ipk" ;;
-              *.apk) cp "$f" "out/opensingbox-${VERSION#v}-r1-${pkgarch}.apk" ;;
+              *.ipk) cp "$f" "out/opensingbox_${VERSION#v}-1_${pkgarch}_openwrt-${{ matrix.sdk }}.ipk" ;;
+              *.apk) cp "$f" "out/opensingbox-${VERSION#v}-r1-${pkgarch}-openwrt-${{ matrix.sdk }}.apk" ;;
             esac
           done
           ls -la out
@@ -152,17 +153,22 @@ jobs:
             --arch ${{ matrix.pkgarch }} \
             --pkg "$PKG" \
             --out out
+          # zip 也带上固件版本，理由同上
+          for z in out/opensingbox-deps-*.zip; do
+            mv "$z" "out/opensingbox-deps-openwrt-${{ matrix.sdk }}-${{ matrix.fmt }}-${{ matrix.pkgarch }}.zip"
+          done
           ls -lh out/*.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: pkg-${{ matrix.fmt }}-${{ matrix.target }}-${{ matrix.subtarget }}
+          name: pkg-${{ matrix.sdk }}-${{ matrix.fmt }}-${{ matrix.target }}-${{ matrix.subtarget }}
           path: out/*
 
-  # 打 v* 标签时，把包和离线 zip 一起丢到这次 Release 里
+  # 打 v* 标签时，把包和离线 zip 一起丢到这次 Release 里；
+  # 手动 Run workflow 也能补传（tag 已存在就更新那个 Release）
   attach:
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -182,6 +188,6 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', github.event.inputs.version) || github.ref_name }}
           files: rel/*
           fail_on_unmatched_files: true
