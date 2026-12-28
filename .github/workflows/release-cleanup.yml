@@ -1,0 +1,69 @@
+name: release-cleanup
+
+# 手动清理 Release 里的「依赖散包」：ca-bundle、kmod-*、nftables-json、tc-full 之类。
+# 这些包已经完整打进 opensingbox-deps-<固件>-<格式>-<架构>.zip 的 deps/ 目录，
+# Release 里不需要再单放一份。
+#
+# 保留：以 opensingbox 开头的资产（面板二进制、ipk/apk 本体、离线 zip、.sha256）以及 SHA256SUMS。
+# 不保留的其余全部删。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要清理的 Release 标签"
+        required: true
+        default: "v0.1.0"
+      dry_run:
+        description: "只列出将要删除的资产，不真删"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 列出并删掉非本体资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag }}
+          DRY: ${{ github.event.inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          gh api "repos/$REPO/releases/tags/$TAG" --jq '.assets[] | [.id, .name] | @tsv' > assets.tsv
+          echo "Release $TAG 共 $(wc -l < assets.tsv) 个资产"
+          keep=0; del=0; fail=0
+          while IFS=$'\t' read -r id name; do
+            [ -z "${name:-}" ] && continue
+            case "$name" in
+              opensingbox*|SHA256SUMS)
+                keep=$((keep+1)); continue ;;
+            esac
+            del=$((del+1))
+            if [ "${DRY:-false}" = "true" ]; then
+              echo "would delete: $name"
+            else
+              if gh api -X DELETE "repos/$REPO/releases/assets/$id" >/dev/null 2>&1; then
+                echo "deleted: $name"
+              else
+                echo "FAILED: $name"; fail=$((fail+1))
+              fi
+            fi
+          done < assets.tsv
+          echo "保留 $keep 个，删除 $del 个，失败 $fail 个"
+          {
+            echo "### release-cleanup"
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| tag | \`$TAG\` |"
+            echo "| 保留 | $keep |"
+            echo "| 删除 | $del |"
+            echo "| 失败 | $fail |"
+            echo "| 模式 | $([ "${DRY:-false}" = "true" ] && echo '预演（没删）' || echo '实删') |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$fail" -eq 0
