@@ -57,6 +57,29 @@ curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/i
 
 装完打开 `http://<路由器IP>:3323`，设置面板密码就能用。
 
+### 国内网络装不上（GitHub 打不开 / 很慢）
+
+脚本在 `raw.githubusercontent.com`、二进制在 `github.com/.../releases`，这两处国内经常直连不通。
+一条命令走「脚本 jsDelivr + 二进制镜像前缀」：
+
+```sh
+curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install.sh \
+  | sudo sh -s -- --mirror https://ghfast.top --version v0.1.0
+```
+
+- 必须写 `sh -s --`，管道后面的命令才能拿到参数；直接写 `| sudo sh --mirror ...` 会把参数当成 sh 自己的选项。
+- 建议带 `--version`：不带时脚本要先访问 `github.com/.../releases/latest` 探测最新版本，国内常常探不到。
+- `--mirror` 是前缀式镜像（拼成 `https://ghfast.top/https://github.com/...`），可换 `https://gh-proxy.com`、
+  `https://ghproxy.net`、`https://mirror.ghproxy.com`；jsDelivr 也可换 `https://fastly.jsdelivr.net/gh/...`。
+
+卸载（默认只删程序、保留订阅与设置；换成 `--purge` 连数据一起删）：
+
+```sh
+curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/uninstall.sh | sudo sh
+```
+
+完整的安装 / 国内加速 / 升级 / 卸载 / 离线安装 / 常见问题：[`docs/install.md`](docs/install.md)
+
 常用参数：
 
 ```sh
@@ -72,17 +95,18 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 
 ### 用 OpenWrt 软件包装（.ipk / .apk）
 
-不想跑脚本，可以直接装包：
+不想跑脚本，可以直接装包。包名带固件版本，按自己的 OpenWrt 版本和架构选文件：
 
 ```sh
 # 24.10 及更早（opkg）
-opkg install opensingbox_0.1.0-1_x86_64.ipk
+opkg install opensingbox_0.1.0-1_x86_64_openwrt-24.10.5.ipk
 
 # 25.12 及以后（apk）
-apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64.apk
+apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64-openwrt-25.12.7.apk
 ```
 
 包里只有面板+服务脚本（约 3MB），内核装完自动下载；也可以手动 `opensingbox fetch-core --core both --all`。
+每个包还配了一个「本体 + 全部依赖」的离线 zip（`opensingbox-deps-openwrt-*.zip`），路由器断网也能装。
 包的产出方式、架构对照、签名与自打包见 [`openwrt/README.md`](openwrt/README.md)。
 
 ## 面板
@@ -433,6 +457,17 @@ sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三�
 **会不会自动更新？**
 
 不会。跑 `scripts/update.sh` 手动升级，订阅、节点、密码都保留。
+
+**怎么卸载？**
+
+```sh
+# 国内（默认保留订阅与设置）
+curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/uninstall.sh | sudo sh
+# 连数据一起删
+curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/uninstall.sh | sudo sh -s -- --purge
+```
+
+细节（含手动兜底）见 [`docs/install.md`](docs/install.md)。
 
 ## 许可
 
