@@ -64,13 +64,13 @@ curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/i
 
 ```sh
 curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install.sh \
-  | sudo sh -s -- --mirror https://ghfast.top --version v0.1.0
+  | sudo sh -s -- --mirror https://gh-proxy.com --version v0.1.0
 ```
 
 - 必须写 `sh -s --`，管道后面的命令才能拿到参数；直接写 `| sudo sh --mirror ...` 会把参数当成 sh 自己的选项。
 - 建议带 `--version`：不带时脚本要先访问 `github.com/.../releases/latest` 探测最新版本，国内常常探不到。
-- `--mirror` 是前缀式镜像（拼成 `https://ghfast.top/https://github.com/...`），可换 `https://gh-proxy.com`、
-  `https://ghproxy.net`、`https://mirror.ghproxy.com`；jsDelivr 也可换 `https://fastly.jsdelivr.net/gh/...`。
+- `--mirror` 是前缀式镜像（拼成 `https://gh-proxy.com/https://github.com/...`），可换 `https://ghproxy.net`、
+  `https://mirror.ghproxy.com`，`https://ghfast.top` 部分网络已失效、作备选；jsDelivr 也可换 `https://fastly.jsdelivr.net/gh/...`。
 
 卸载（默认只删程序、保留订阅与设置；换成 `--purge` 连数据一起删）：
 
@@ -84,7 +84,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/uninsta
 
 ```sh
 sudo sh install.sh --port 8080              # 换面板端口
-sudo sh install.sh --mirror https://ghfast.top   # GitHub 下载慢时加加速前缀
+sudo sh install.sh --mirror https://gh-proxy.com   # GitHub 下载慢时加加速前缀
 sudo sh install.sh --panel-file ./opensingbox    # 离线：用本地编译的面板
 sudo sh install.sh --singbox-file ./sing-box    # 离线：用本地 sing-box
 sudo sh install.sh --mihomo-file ./mihomo       # 离线：用本地 mihomo
@@ -102,7 +102,7 @@ sudo sh install.sh --core mihomo                # 装完默认用 mihomo 内核�
 opkg install opensingbox_0.1.0-1_x86_64_openwrt-24.10.5.ipk
 
 # 25.12 及以后（apk）
-apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64-openwrt-25.12.7.apk
+apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64_openwrt-25.12.7.apk
 ```
 
 包里只有面板+服务脚本（约 3MB），内核装完自动下载；也可以手动 `opensingbox fetch-core --core both --all`。
