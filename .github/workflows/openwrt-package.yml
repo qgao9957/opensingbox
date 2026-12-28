@@ -141,11 +141,14 @@ jobs:
       - name: 收集依赖闭包打离线 zip
         run: |
           set -e
-          # apk 的索引是二进制 ADB，只有 apk-tools 3 能算闭包；SDK 里自带的 host apk 正好可用
+          # SDK 的 staging_dir/host/bin 里也带着 python3，但那是 buildbot 上的软链
+          # （指向 /opt/venv/bin/python3.9），在 runner 上是坏的；先把系统解释器钉死。
+          # apk 仍然需要下面这行 PATH 才能看见 SDK 自带的 apk-tools 3。
+          PY=$(command -v python3)
           export PATH="$SDK_DIR/staging_dir/host/bin:$PATH"
           PKG=$(ls out/opensingbox*.${{ matrix.fmt }} | head -1)
           echo "本体：$PKG"
-          python3 scripts/mkdeps.py \
+          "$PY" scripts/mkdeps.py \
             --fmt ${{ matrix.fmt }} \
             --release ${{ matrix.sdk }} \
             --target ${{ matrix.target }} \
