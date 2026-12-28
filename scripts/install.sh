@@ -114,6 +114,12 @@ gh_file() { # gh_file <url-without-mirror> <dest>
 }
 
 latest_tag() { # latest_tag <owner/repo>
+  # 国内直连 github.com 常常拿不到重定向，先把镜像和直连都试一遍；
+  # 都失败就让调用方报错并提示用 --version 指定版本
+  if [ -n "$MIRROR" ]; then
+    loc="$(curl -sSI -m 20 "${MIRROR%/}/https://github.com/$1/releases/latest" 2>/dev/null | tr -d '\r' | sed -n 's/^[Ll]ocation: .*\/tag\///p' | head -1)"
+    [ -n "$loc" ] && { printf '%s' "$loc"; return 0; }
+  fi
   loc="$(curl -sSI -m 20 "https://github.com/$1/releases/latest" 2>/dev/null | tr -d '\r' | sed -n 's/^[Ll]ocation: .*\/tag\///p' | head -1)"
   [ -n "$loc" ] || return 1
   printf '%s' "$loc"
