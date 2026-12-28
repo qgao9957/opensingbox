@@ -12,7 +12,7 @@ set -eu
 OWNER="qgao9957"
 REPO="opensingbox"
 ROOT="${OPENSINGBOX_ROOT:-/opt/opensingbox}"
-MIRROR="${OPENSINGBOX_MIRROR:-}"          # 可选加速前缀，如 https://ghfast.top
+MIRROR="${OPENSINGBOX_MIRROR:-}"          # 可选加速前缀，如 https://gh-proxy.com
 PORT=""
 PANEL_FILE=""                              # 离线安装：本地面板二进制
 SINGBOX_FILE=""                            # 离线安装：本地 sing-box 二进制
@@ -28,7 +28,7 @@ opensingbox 安装脚本
 
   --port N          面板端口（默认 3323，已有安装时保留原端口）
   --version vX.Y.Z  指定 opensingbox 版本（默认最新发行版）
-  --mirror URL      GitHub 加速前缀，例如 https://ghfast.top
+  --mirror URL      GitHub 加速前缀，例如 https://gh-proxy.com
   --panel-file F    使用本地面板二进制（离线安装）
   --singbox-file F  使用本地 sing-box 二进制（离线安装）
   --mihomo-file F   使用本地 mihomo 二进制（离线安装）
@@ -43,6 +43,32 @@ EOF
 log()  { printf '\033[32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die()  { printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
+
+# OpenWrt / busybox 里没有 coreutils 的 install，用 cp + chmod 顶上。
+# 后面所有 `install -m 755 A B` 因此都能跑，不用逐个改。
+if ! command -v install >/dev/null 2>&1; then
+  install() {
+    _im=755; _idir=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -m)        _im="$2"; shift 2 ;;
+        -m*)       _im="${1#-m}"; shift ;;
+        -o|-g|-t)  shift 2 ;;
+        -d)        _idir=1; shift ;;
+        -*)        shift ;;
+        *)         break ;;
+      esac
+    done
+    if [ "$_idir" = 1 ]; then
+      for _d in "$@"; do mkdir -p "$_d" || return 1; done
+      return 0
+    fi
+    [ $# -ge 2 ] || return 1
+    _idst="$2"
+    mkdir -p "$(dirname "$_idst")" 2>/dev/null || true
+    cp -f "$1" "$_idst" && chmod "$_im" "$_idst"
+  }
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -206,7 +232,7 @@ else
   if [ "$INIT" = "openwrt" ]; then SB_FLAVOR="-musl"; fi
   log "下载 sing-box $SB_NUM（linux-$ARCH$SB_FLAVOR）"
   gh_file "https://github.com/SagerNet/sing-box/releases/download/$SB_VER/sing-box-$SB_NUM-linux-$ARCH$SB_FLAVOR.tar.gz" "$TMP/sb.tar.gz" \
-    || die "sing-box 下载失败，可以加 --mirror https://ghfast.top 重试"
+    || die "sing-box 下载失败，可以加 --mirror https://gh-proxy.com 重试"
   tar xzf "$TMP/sb.tar.gz" -C "$TMP"
   src="$(find "$TMP" -maxdepth 2 -type f -name sing-box | head -1)"
   [ -n "$src" ] || die "安装包里没有 sing-box 可执行文件"
@@ -248,7 +274,7 @@ elif [ "${CORE:-sing-box}" = "mihomo" ] || [ "${OPENSINGBOX_WITH_MIHOMO:-1}" = "
       warn "mihomo 二进制不可用，已跳过（只用 sing-box）"
     fi
   else
-    [ "$CORE" = "mihomo" ] && die "mihomo 下载失败，可以加 --mirror https://ghfast.top 重试"
+    [ "$CORE" = "mihomo" ] && die "mihomo 下载失败，可以加 --mirror https://gh-proxy.com 重试"
     warn "mihomo 下载失败，先只装 sing-box（之后可重新运行脚本补装，或在面板里切换）"
   fi
 else
@@ -441,7 +467,7 @@ else
 fi
 
 # ---------- 结束提示 ----------
-LANIP="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1)"
+LANIP="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\) .*/\1/p' | head -1)"
 [ -n "${LANIP:-}" ] || LANIP="<本机地址>"
 HAVE_MH=0
 [ -x "$ROOT/bin/mihomo" ] && HAVE_MH=1
