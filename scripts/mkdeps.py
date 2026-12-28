@@ -357,7 +357,10 @@ def main():
     pkgname = None
     if args.pkg and os.path.exists(args.pkg):
         pkgname = os.path.basename(args.pkg)
-        shutil.copy2(args.pkg, os.path.join(outdir, pkgname))
+        dst = os.path.join(outdir, pkgname)
+        # --pkg 就在 --out 里时源和目标同一个文件，shutil.copy2 会抛 SameFileError
+        if os.path.abspath(dst) != os.path.abspath(args.pkg):
+            shutil.copy2(args.pkg, dst)
         log(f"== 本体 {pkgname}")
     elif args.pkg:
         log(f"  ! 找不到 {args.pkg}，zip 里只放依赖")
