@@ -183,9 +183,11 @@ jobs:
       - name: 汇到一个目录
         run: |
           mkdir -p rel
+          # 只挑本体和离线 zip：artifacts 里还装着 mkdeps 下载的依赖散包（ca-bundle、kmod-* 等），
+          # 那些已经打在 zip 里了，不需要再往 Release 扔一份
           find artifacts -name 'opensingbox-deps-*.zip' -exec cp {} rel/ \;
-          find artifacts -name '*.ipk' -exec cp {} rel/ \;
-          find artifacts -name '*.apk' -exec cp {} rel/ \;
+          find artifacts -name 'opensingbox_*.ipk' -exec cp {} rel/ \;
+          find artifacts -name 'opensingbox-*.apk' -exec cp {} rel/ \;
           ls -l rel
           test -n "$(ls -A rel)" || { echo "没有可上传的包"; exit 1; }
 
@@ -194,3 +196,5 @@ jobs:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', github.event.inputs.version) || github.ref_name }}
           files: rel/*
           fail_on_unmatched_files: true
+          # 重跑同一版本时覆盖同名资产，而不是报 already_exists 把整个 job 弄红
+          overwrite_files: true
