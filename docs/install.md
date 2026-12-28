@@ -43,14 +43,14 @@ curl -fsSL https://raw.githubusercontent.com/qgao9957/opensingbox/main/scripts/i
 
 ```sh
 curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install.sh \
-  | sudo sh -s -- --mirror https://ghfast.top --version v0.1.0
+  | sudo sh -s -- --mirror https://gh-proxy.com --version v0.1.0
 ```
 
 OpenWrt 去掉 `sudo`：
 
 ```sh
 curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install.sh \
-  | sh -s -- --mirror https://ghfast.top --version v0.1.0
+  | sh -s -- --mirror https://gh-proxy.com --version v0.1.0
 ```
 
 三个要点：
@@ -59,9 +59,9 @@ curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install
   会把参数当成 sh 自己的选项。
 - **建议带上 `--version v0.1.0`**。不带时脚本要先访问 `github.com/.../releases/latest` 探测最新版本，
   国内常常探不到（探不到会退回 `v0.1.0`）。指定后直接按这个版本下载，少一次跨境请求。
-- `--mirror` 是**前缀式**镜像：脚本会把地址拼成 `https://ghfast.top/https://github.com/...`。
-  可换的常用前缀：`https://ghfast.top`、`https://gh-proxy.com`、`https://ghproxy.net`、
-  `https://mirror.ghproxy.com`。某个不通就换一个。
+- `--mirror` 是**前缀式**镜像：脚本会把地址拼成 `https://gh-proxy.com/https://github.com/...`。
+  可换的常用前缀：`https://gh-proxy.com`、`https://ghproxy.net`、`https://mirror.ghproxy.com`，
+  以及 `https://ghfast.top`（部分网络已失效，作备选）。某个不通就换一个。
 - jsDelivr 也可换域名：`https://fastly.jsdelivr.net/gh/...`、`https://gcore.jsdelivr.net/gh/...`。
 
 ### 2.2 更稳：先把脚本存下来再跑
@@ -70,7 +70,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install
 
 ```sh
 curl -fsSL -o install.sh https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/install.sh
-sudo sh install.sh --mirror https://ghfast.top --version v0.1.0
+sudo sh install.sh --mirror https://gh-proxy.com --version v0.1.0
 ```
 
 想先看看脚本做了什么，就 `cat install.sh`，只有 460 行。
@@ -102,7 +102,7 @@ OpenWrt 更推荐直接用离线 zip（本体 + 全部依赖打在一起），�
 |---|---|
 | `--port N` | 面板端口，默认 3323；已装过则沿用原端口 |
 | `--version vX.Y.Z` | 指定面板版本，默认取最新发行版 |
-| `--mirror URL` | GitHub 加速前缀，如 `https://ghfast.top` |
+| `--mirror URL` | GitHub 加速前缀，如 `https://gh-proxy.com` |
 | `--core sing-box\|mihomo` | 装完默认用哪个内核，默认 `sing-box`，之后面板里也能切 |
 | `--panel-file F` | 用本地面板二进制（离线安装） |
 | `--singbox-file F` / `--mihomo-file F` | 用本地内核二进制（离线安装） |
@@ -124,7 +124,7 @@ OpenWrt 更推荐直接用离线 zip（本体 + 全部依赖打在一起），�
 opkg install opensingbox_0.1.0-1_x86_64_openwrt-24.10.5.ipk
 
 # 25.12 及以后：apk，没签名所以要 --allow-untrusted
-apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64-openwrt-25.12.7.apk
+apk add --allow-untrusted opensingbox-0.1.0-r1-x86_64_openwrt-25.12.7.apk
 ```
 
 架构对照：`x86_64`（x86/64 软路由）、`aarch64_generic`（ARM64 路由、armsr/armv8）。
@@ -191,7 +191,7 @@ curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/update.
 它做的事就是拉一份最新 `install.sh` 再执行一遍，参数可以跟在后面（同样用 `sh -s --` 传）：
 
 ```sh
-curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/update.sh | sudo sh -s -- --mirror https://ghfast.top
+curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/update.sh | sudo sh -s -- --mirror https://gh-proxy.com
 ```
 
 用 OpenWrt 软件包装的，升级就是装新版包；离线用户把新 zip 解压后 `sh install.sh` 覆盖一遍。
