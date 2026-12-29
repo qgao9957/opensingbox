@@ -423,6 +423,27 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         </div>
       </div>
       <div class="card">
+        <h2>版本更新 <span class="tag" id="upd-badge">-</span>
+          <span class="right"><button class="btn" id="upd-check">检查更新</button></span></h2>
+        <div class="grid">
+          <div class="kv"><span>面板版本</span><b style="font-size:14px" id="upd-panel">-</b></div>
+          <div class="kv"><span>sing-box</span><b style="font-size:14px" id="upd-sb">-</b></div>
+          <div class="kv"><span>mihomo</span><b style="font-size:14px" id="upd-mh">-</b></div>
+          <div class="kv"><span>最新面板</span><b style="font-size:14px" id="upd-latest">-</b></div>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <span class="hint">更新通道</span>
+          <select class="i" id="upd-mirror" style="width:220px"></select>
+          <input class="i" id="upd-version" placeholder="指定版本（可空，如 v0.1.2）" style="width:200px">
+          <button class="btn primary" id="upd-run">一键更新（面板 + 内核）</button>
+          <button class="btn" id="upd-panel-only">只更新面板</button>
+          <button class="btn" id="upd-core-only">只更新内核</button>
+        </div>
+        <p class="hint" id="upd-hint" style="margin:10px 0 0">更新会替换 bin/opensingbox（旧文件备份成 .bak）并自动重启面板；内核更新到本面板配套的 sing-box / mihomo 版本。国内直连 GitHub 往往被重置，默认走 gh-proxy.com 镜像。</p>
+        <pre id="upd-log" style="display:none;margin:10px 0 0">-</pre>
+        <p class="hint" id="upd-notes" style="display:none;white-space:pre-wrap;margin:10px 0 0"></p>
+      </div>
+      <div class="card">
         <h2>面板密码</h2>
         <div class="row">
           <input class="i grow" id="set-pass" type="password" autocomplete="new-password" placeholder="至少 6 位">
@@ -756,9 +777,50 @@ $('#log-refresh').onclick=()=>loadLogs().catch(()=>{});
 $('#logout').onclick=async()=>{await api('/api/logout',{method:'POST'});location.href='/login'};
 $('#collapse').onclick=()=>{const s=$('#side');s.classList.toggle('mini-mode');$('#collapse').textContent=s.classList.contains('mini-mode')?'›':'‹'};
 
+/* ---------- 版本更新 ---------- */
+async function loadUpdate(force){
+  const d=await api('/api/update'+(force?'?force=1':''));
+  $('#upd-panel').textContent=d.panel_version||'-';
+  const sb=d.singbox||{},mh=d.mihomo||{};
+  $('#upd-sb').textContent=(sb.installed||'未安装')+(sb.target?' → '+sb.target:'');
+  $('#upd-mh').textContent=(mh.installed||'未安装')+(mh.target?' → '+mh.target:'');
+  $('#upd-latest').textContent=d.latest||d.cached_latest||'-';
+  const sel=$('#upd-mirror');
+  if(!sel.options.length){
+    ['',...(d.mirrors||[])].forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=m||'直连 GitHub';sel.appendChild(o)});
+  }
+  if(d.mirror!==undefined)sel.value=d.mirror||'';
+  const badge=$('#upd-badge');
+  if(d.error)badge.textContent='检查失败';
+  else if(d.panel_has_update||d.core_has_update)badge.textContent='有新版本 '+(d.latest||'');
+  else badge.textContent='已是最新';
+  if(d.error)$('#upd-hint').textContent='检查更新失败：'+d.error+'（换镜像，或直接填「指定版本」再点更新）';
+  if(d.notes){const n=$('#upd-notes');n.textContent=d.notes;n.style.display='block'}
+  return d;
+}
+async function runUpdate(panel,core){
+  if(panel&&!confirm('更新面板会替换当前二进制并重启面板服务，过程中页面会短暂断开，继续？'))return;
+  const log=$('#upd-log');log.style.display='block';log.textContent='开始…';
+  toast('正在更新，内核较大可能要几分钟');
+  try{
+    const r=await api('/api/update',{method:'POST',body:JSON.stringify({
+      panel,core,version:$('#upd-version').value.trim(),mirror:$('#upd-mirror').value
+    })});
+    log.textContent=(r.log||[]).join('\n')||'（没有日志）';
+    toast(r.ok?'更新完成':'部分失败，看下面日志',!r.ok);
+    if(r.panel_updated)setTimeout(()=>{log.textContent+='\n\n面板正在重启，几秒后请刷新页面。'},900);
+    else loadUpdate(true).catch(()=>{});
+  }catch(e){log.textContent+='\n失败：'+e.message}
+}
+$('#upd-check').onclick=()=>loadUpdate(true).catch(()=>{});
+$('#upd-run').onclick=()=>runUpdate(true,true);
+$('#upd-panel-only').onclick=()=>runUpdate(true,false);
+$('#upd-core-only').onclick=()=>runUpdate(false,true);
+
 /* ---------- 启动 ---------- */
 go((location.hash||'').replace('#/','')||'overview');
 loadStatus().catch(()=>{});
+loadUpdate().catch(()=>{});
 loadSettings().catch(()=>{});
 loadNodes().catch(()=>{});
 loadSubs().catch(()=>{});

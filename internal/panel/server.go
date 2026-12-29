@@ -90,6 +90,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
 	mux.HandleFunc("/api/logs", sv.auth(sv.handleLogs))
 	mux.HandleFunc("/api/core/", sv.auth(sv.handleCore))
+	mux.HandleFunc("/api/update", sv.auth(sv.handleUpdate))
 	mux.HandleFunc("/", sv.handleRoot)
 	return mux
 }
