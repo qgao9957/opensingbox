@@ -1,6 +1,7 @@
 // Package sub 把订阅内容（分享链接列表）解析成出站节点。
 //
-// 支持：ss / vmess / vless / trojan / hysteria2 / tuic / naive 的常见分享链接。
+// 支持：ss / vmess / vless / trojan / hysteria2 / tuic / naive 的常见分享链接，
+// 以及 Clash / mihomo 的 YAML 订阅和 sing-box 的 JSON 订阅。
 // 订阅既可以是明文的多行链接，也可以是整段 base64（机场常见做法）。
 //
 // 注意 naive 要按内核分别判定：sing-box 需要带 with_naive_outbound 的构建（glibc 包还要 libcronet.so 同目录，
@@ -57,10 +58,18 @@ func decodeB64(s string) ([]byte, bool) {
 }
 
 // Parse 解析订阅正文。
+// 依次尝试：Clash / mihomo 的 YAML、sing-box 的 JSON、分享链接列表（明文或整段 base64）。
 func Parse(raw string) *Result {
+	body := Decode(raw)
+	if isClash(body) {
+		return parseClash(body)
+	}
+	if isSingBoxJSON(body) {
+		return parseSingBox(body)
+	}
 	res := &Result{}
 	seen := map[string]int{}
-	for _, line := range strings.Split(Decode(raw), "\n") {
+	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
 			continue
@@ -73,15 +82,7 @@ func Parse(raw string) *Result {
 			}
 			continue
 		}
-		base := node.Tag
-		if n := seen[base]; n > 0 {
-			seen[base] = n + 1
-			node.Tag = fmt.Sprintf("%s-%d", base, n+1)
-		} else {
-			seen[base] = 1
-		}
-		node.Outbound["tag"] = node.Tag
-		res.Nodes = append(res.Nodes, node)
+		appendNode(res, seen, node)
 	}
 	return res
 }
