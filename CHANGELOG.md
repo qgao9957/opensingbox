@@ -2,6 +2,22 @@
 
 ## 未发布
 
+**订阅导入：支持 Clash YAML 与 sing-box JSON**
+
+- 修掉「填机场订阅链接提示无法获取订阅节点」的根因：原 `sub.Parse` 只认分享链接行，
+  机场常见的 Clash 订阅（`proxies:` 的 YAML）与 sing-box 导出（`{"outbounds":[...]}`）整份喂进去全是认不出的行。
+- `Parse` 现在先判格式再分发：命中 `proxies:` 走 `parseClash`，命中 JSON 且能解出非空 `outbounds` 走 `parseSingBox`，
+  其余仍按分享链接列表（含整段 base64）解析，老用法不变。
+- Clash 侧覆盖 ss（含 obfs / v2ray-plugin，`plugin-opts` 转成 sing-box 的 `plugin_opts`）、
+  vmess（ws / grpc / h2 / httpupgrade + tls + `client-fingerprint`）、vless（`reality-opts` → `tls.reality`）、
+  trojan、hysteria2（含 obfs）、tuic、naive、socks5、http；ssr 这类内核不支持的计「跳过」并给提示，不静默丢弃。
+- sing-box JSON 侧只取节点类出站（shadowsocks / vmess / vless / trojan / hysteria2 / tuic / naive / socks / http），
+  `direct` / `block` / `dns` / `selector` / `urltest` / `loadbalance` 静默跳过，wireguard 等未支持类型计入跳过。
+- 新增依赖 `gopkg.in/yaml.v3`（目前唯一的第三方依赖，只给订阅解析用）。
+- 新增回归测试：`internal/sub/clash_test.go`（9 个 Clash 节点逐字段断言、坏 YAML 用例、分享链接不被新分支抢走）、
+  `internal/core/clash_render_test.go`（Clash 导入的节点要能同时渲染成 mihomo proxy 与 sing-box 配置）。
+- 四个调用点自动受益：面板单订阅导入、多源合并、CLI 的 `opensingbox sub add|merge`。
+
 **OpenWrt 软件包：.ipk 与 .apk**
 
 - 新增 `openwrt/` 包定义（`Makefile` + init 脚本 + uci 配置 + uci-defaults），23.05 / 24.10 的 SDK
