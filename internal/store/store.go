@@ -24,6 +24,35 @@ const DefaultRoot = "/opt/opensingbox"
 // DefaultPanelPort 是新装时的默认面板端口。
 const DefaultPanelPort = 3323
 
+// DefaultPanelName 是新装时的默认面板名称。
+const DefaultPanelName = "opensingbox"
+
+// PanelNameMaxRunes 限制面板名称长度，太长的名字会把侧栏标题挤坏。
+const PanelNameMaxRunes = 24
+
+// NormalizePanelName 清洗面板名称：控制字符变空格、去掉首尾空白、超长截断，
+// 空名字回落到默认值（面板抬头总得有个字）。
+func NormalizePanelName(v string) string {
+	v = strings.Map(func(r rune) rune {
+		switch r {
+		case 10, 13, 9: // 换行、回车、制表符都当空格
+			return ' '
+		}
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, v)
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return DefaultPanelName
+	}
+	if rs := []rune(v); len(rs) > PanelNameMaxRunes {
+		v = strings.TrimSpace(string(rs[:PanelNameMaxRunes]))
+	}
+	return v
+}
+
 // 支持的内核。
 const (
 	CoreSingBox = "sing-box"
@@ -315,6 +344,7 @@ func (l Limits) Normalize() Limits {
 // Settings 是面板数据目录里的全部可管理状态。
 type Settings struct {
 	Version      int         `json:"version"`
+	PanelName    string      `json:"panel_name"`
 	PanelPort    int         `json:"panel_port"`
 	PasswordHash string      `json:"password_hash"`
 	PasswordSalt string      `json:"password_salt"`
@@ -336,6 +366,7 @@ type Settings struct {
 func Default() *Settings {
 	return &Settings{
 		Version:   1,
+		PanelName: DefaultPanelName,
 		PanelPort: DefaultPanelPort,
 		Core:      "sing-box",
 		Mode:      ModeRule,
@@ -361,6 +392,7 @@ func Load() (*Settings, error) {
 	if s.PanelPort == 0 {
 		s.PanelPort = DefaultPanelPort
 	}
+	s.PanelName = NormalizePanelName(s.PanelName)
 	s.Core = NormalizeCore(s.Core)
 	s.Mode = NormalizeMode(s.Mode)
 	// 老版本只有一个 sub_url：升级后当成第一条订阅源，方便直接在面板里继续加源合并

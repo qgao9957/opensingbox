@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -188,11 +190,25 @@ func (sv *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (sv *Server) handleAuthPage(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	name := store.NormalizePanelName(s.PanelName)
 	if !s.HasPassword() {
-		_, _ = io.WriteString(w, setupPage)
+		_, _ = io.WriteString(w, renderPage(setupPage, name))
 		return
 	}
-	_, _ = io.WriteString(w, loginPage)
+	_, _ = io.WriteString(w, renderPage(loginPage, name))
+}
+
+// renderPage 把模板里的 {{NAME}} 换成面板名称（HTML 转义，名字里带 < > 也不会把页面搞坏）。
+func renderPage(tpl, name string) string {
+	if strings.TrimSpace(name) == "" {
+		name = store.DefaultPanelName
+	}
+	return strings.ReplaceAll(tpl, "{{NAME}}", html.EscapeString(name))
+}
+
+// panelName 返回当前面板名称。
+func (sv *Server) panelName() string {
+	return store.NormalizePanelName(sv.settings().PanelName)
 }
 
 // ---------- 状态 ----------
@@ -249,6 +265,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
 	if r.Method == http.MethodGet {
 		writeJSON(w, 200, map[string]any{
+			"panel_name": s.PanelName,
 			"panel_port": s.PanelPort,
 			"sub_url":    s.SubURL,
 			"dns":        s.DNS,
@@ -266,6 +283,7 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		PanelName *string       `json:"panel_name"`
 		PanelPort *int          `json:"panel_port"`
 		SubURL    *string       `json:"sub_url"`
 		DNS       *store.DNS    `json:"dns"`
@@ -298,6 +316,14 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if next != store.NormalizeMode(s.Mode) {
 			s.Mode = next
 			modeChanged = true
+		}
+	}
+	nameChanged := false
+	if req.PanelName != nil {
+		next := store.NormalizePanelName(*req.PanelName)
+		if next != s.PanelName {
+			s.PanelName = next
+			nameChanged = true
 		}
 	}
 	if req.PanelPort != nil && *req.PanelPort != s.PanelPort {
@@ -347,6 +373,8 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{
 		"ok":            true,
+		"panel_name":    s.PanelName,
+		"name_changed":  nameChanged,
 		"panel_restart": portChanged,
 		"core":          store.NormalizeCore(s.Core),
 		"core_changed":  coreChanged,
@@ -354,7 +382,9 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		"mode_changed":  modeChanged,
 		"mode_label":    store.ModeLabel(s.Mode),
 	}
-	if !portChanged {
+	configChanged := coreChanged || modeChanged || req.Lists != nil || req.DNS != nil ||
+		req.TUN != nil || req.SubURL != nil
+	if !portChanged && configChanged {
 		if err := sv.applyCore(); err != nil {
 			resp["warn"] = err.Error()
 		}
@@ -371,7 +401,9 @@ func (sv *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if portChanged {
 		go func() {
 			time.Sleep(600 * time.Millisecond)
-			_ = svc.PanelRestart()
+			if err := svc.PanelRestart(); err != nil {
+				log.Printf("端口已改，但自动重启面板失败：%v；请手动重启 opensingbox-panel 服务", err)
+			}
 		}()
 	}
 }
@@ -935,7 +967,7 @@ func (sv *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = io.WriteString(w, adminPage)
+	_, _ = io.WriteString(w, renderPage(adminPage, sv.panelName()))
 }
 
 // ---------- 根路径：静态前端 + Clash API 反代 ----------
@@ -995,7 +1027,7 @@ func (sv *Server) serveStatic(w http.ResponseWriter, r *http.Request, rel string
 	idx := filepath.Join(root, "index.html")
 	if _, err := os.Stat(idx); err != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, noFrontendPage)
+		_, _ = io.WriteString(w, renderPage(noFrontendPage, sv.panelName()))
 		return
 	}
 	http.ServeFile(w, r, idx)

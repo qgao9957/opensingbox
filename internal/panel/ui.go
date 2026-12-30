@@ -35,9 +35,9 @@ button.go:hover{filter:brightness(1.06)}
 </style>`
 
 const setupPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 初始化</title>` + authStyle + `</head>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{NAME}} 初始化</title>` + authStyle + `</head>
 <body><div class="wrap"><div class="card">
-<div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
+<div class="brand"><span class="mark">O</span><b>{{NAME}}</b></div>
 <h1>初始化面板</h1>
 <p class="sub">第一次打开，先设置一个管理密码（至少 6 位）。</p>
 <label>面板密码</label><input id="p1" type="password" autocomplete="new-password">
@@ -58,9 +58,9 @@ $('#p2').onkeydown=e=>{if(e.key==='Enter')$('#go').click()};
 </script></body></html>`
 
 const loginPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 登录</title>` + authStyle + `</head>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{NAME}} 登录</title>` + authStyle + `</head>
 <body><div class="wrap"><div class="card">
-<div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
+<div class="brand"><span class="mark">O</span><b>{{NAME}}</b></div>
 <h1>登录</h1>
 <p class="sub">sing-box / mihomo 路由器端面板</p>
 <label>面板密码</label><input id="p" type="password" autocomplete="current-password">
@@ -76,16 +76,16 @@ $('#go').onclick=send;$('#p').onkeydown=e=>{if(e.key==='Enter')send()};
 </script></body></html>`
 
 const noFrontendPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox</title>` + authStyle + `</head>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{NAME}}</title>` + authStyle + `</head>
 <body><div class="wrap"><div class="card">
-<div class="brand"><span class="mark">O</span><b>opensingbox</b></div>
+<div class="brand"><span class="mark">O</span><b>{{NAME}}</b></div>
 <h1>前端还没装好</h1>
 <p class="sub">面板服务已经在跑，但 <code>panel/web</code> 里没有 zashboard 静态文件。
 重新跑一次 install.sh / update.sh 会补上。管理页面可以直接用 <a href="/admin">/admin</a>。</p>
 </div></div></body></html>`
 
 const adminPage = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>opensingbox 控制台</title>` + baseStyle + `
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{{NAME}} 控制台</title>` + baseStyle + `
 <style>
 .app{display:flex;min-height:100vh}
 
@@ -188,7 +188,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
 </style></head><body>
 <div class="app">
   <aside class="side" id="side">
-    <div class="brand"><span class="mark">O</span><span class="bname">opensingbox</span>
+    <div class="brand"><span class="mark">O</span><span class="bname">{{NAME}}</span>
       <button class="collapse" id="collapse" title="收起 / 展开侧栏">‹</button></div>
     <nav id="nav">
       <a class="nav on" data-page="overview">
@@ -370,6 +370,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
             <option value="global">全局代理（全走代理）</option>
             <option value="direct">直连（不代理）</option>
           </select></div>
+          <div><label class="f">面板名称</label><input class="i" id="set-name" maxlength="24" placeholder="opensingbox"></div>
           <div><label class="f">面板端口</label><input class="i" id="set-port" type="number" min="1" max="65535"></div>
           <div><label class="f">直连 DNS</label><input class="i" id="set-dns-direct"></div>
           <div><label class="f">代理 DNS</label><input class="i" id="set-dns-proxy"></div>
@@ -553,6 +554,7 @@ async function loadSettings(){
   const s=await api('/api/settings');
   $('#set-core').value=s.core||'sing-box';
   $('#set-mode').value=s.mode||'rule';
+  $('#set-name').value=s.panel_name||'';
   $('#set-port').value=s.panel_port;
   $('#set-dns-direct').value=s.dns.direct;
   $('#set-dns-proxy').value=s.dns.proxy;
@@ -757,16 +759,23 @@ $('#set-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({
     core:$('#set-core').value,
     mode:$('#set-mode').value,
+    panel_name:$('#set-name').value.trim(),
     panel_port:parseInt($('#set-port').value,10),
     dns:{direct:$('#set-dns-direct').value.trim(),proxy:$('#set-dns-proxy').value.trim()},
     tun:{address:$('#set-tun-addr').value.trim()}
   })});
   toast('已保存');
+  if(r.name_changed&&r.panel_name){applyName(r.panel_name);}
   if(r.core_changed)toast('内核已切换到 '+r.core);
   if(r.mode_changed)toast('代理模式：'+r.mode_label);
   if(r.warn)toast(r.warn,true);
   loadStatus().catch(()=>{});
-  if(r.panel_restart){alert('端口已改，面板正在重启，请用新端口重新打开');}
+  if(r.panel_restart){
+    const p=parseInt($('#set-port').value,10);
+    const url=location.protocol+'//'+location.hostname+':'+p+'/admin';
+    alert('端口已改成 '+p+'，面板正在重启。确定后 2 秒自动跳到新地址；没跳成功就手动打开 '+url);
+    setTimeout(()=>{location.href=url},2000);
+  }
 };
 $('#pass-save').onclick=async()=>{
   const v=$('#set-pass').value;if(v.length<6)return toast('至少 6 位',true);
@@ -816,6 +825,13 @@ $('#upd-check').onclick=()=>loadUpdate(true).catch(()=>{});
 $('#upd-run').onclick=()=>runUpdate(true,true);
 $('#upd-panel-only').onclick=()=>runUpdate(true,false);
 $('#upd-core-only').onclick=()=>runUpdate(false,true);
+
+/* 面板名称改了即时生效，不用刷新页面 */
+function applyName(name){
+  if(!name)return;
+  document.title=name+' 控制台';
+  document.querySelectorAll('.bname').forEach(el=>el.textContent=name);
+}
 
 /* ---------- 启动 ---------- */
 go((location.hash||'').replace('#/','')||'overview');
