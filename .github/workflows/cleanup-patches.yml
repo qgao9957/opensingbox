@@ -1,0 +1,37 @@
+name: cleanup-patches
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-patches.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cleanup-patches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 删除历史补丁残留与本 workflow
+        run: |
+          set -e
+          if [ ! -d .github/patches ]; then
+            echo "patches 目录已经不存在，跳过"
+            exit 0
+          fi
+          git rm -r -q .github/patches
+          git rm -q .github/workflows/cleanup-patches.yml
+          git config user.name "opensingbox-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git commit -q -m "清理：删除 .github/patches 里的一次性补丁残留"
+          git push origin HEAD:main
