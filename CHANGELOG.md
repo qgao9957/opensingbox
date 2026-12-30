@@ -2,6 +2,13 @@
 
 ## 未发布
 
+- **每类流量可单独指定出口**：节点页的「分流策略」里，YouTube / Telegram / Netflix / Disney+ /
+  OpenAI-ChatGPT / Google / GitHub 每一类都能各自选：跟随当前策略、直连、自动优选、负载均衡，
+  或者直接固定走某个节点（单条规则直接指向节点 tag，两个内核都合法，不用多造策略组）。
+  接口 `GET/POST /api/traffic`，配置存在 `settings.json` 的 `group_routes`；指定了不存在的节点、
+  或节点被内核跳过（比如 sing-box 跑不了 naive）时自动退回「跟随当前策略」，不会把配置搞挂。
+  mihomo 侧的直连是大写 `DIRECT`（写 `direct` 会报 `proxy [direct] not found`），已按内核分别渲染。
+
 - **节点测速 + 延迟显示**：节点页新增「测速」与「真连接测速」两个按钮，列表多出 TCP / 真连两列。
   TCP 只做握手、不占流量；真连走内核 Clash API 的 `/proxies/<tag>/delay`，反映节点实际能不能用。
   结果落盘到 `data/latency.json`，重启不丢；接口是 `GET/POST /api/latency`。

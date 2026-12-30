@@ -153,11 +153,15 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		// YouTube / Telegram / Netflix 这些明确走代理组（不会因为 IP 段被判成国内直连）。
 		if len(names) > 0 {
 			for _, g := range TrafficGroups {
+				out := GroupOutbound(s.GroupRoutes, g.Name, forceProxy, names, true)
+				if out == "direct" {
+					out = "DIRECT" // mihomo 的内置直连策略要大写，写 direct 会报 proxy not found
+				}
 				for _, d := range g.Domains {
-					rules = append(rules, "DOMAIN-SUFFIX,"+d+","+forceProxy)
+					rules = append(rules, "DOMAIN-SUFFIX,"+d+","+out)
 				}
 				for _, c := range g.CIDRs {
-					rules = append(rules, "IP-CIDR,"+c+","+forceProxy+",no-resolve")
+					rules = append(rules, "IP-CIDR,"+c+","+out+",no-resolve")
 				}
 			}
 			rules = append(rules, "MATCH,"+forceProxy)

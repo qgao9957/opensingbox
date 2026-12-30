@@ -90,6 +90,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/nodes", sv.auth(sv.handleNodes))
 	mux.HandleFunc("/api/nodes/select", sv.auth(sv.handleSelect))
 	mux.HandleFunc("/api/latency", sv.auth(sv.handleLatency))
+	mux.HandleFunc("/api/traffic", sv.auth(sv.handleTraffic))
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
 	mux.HandleFunc("/api/logs", sv.auth(sv.handleLogs))
 	mux.HandleFunc("/api/core/", sv.auth(sv.handleCore))
@@ -250,7 +251,7 @@ func (sv *Server) status() map[string]any {
 		"sub_url":      s.SubURL,
 		"sub_updated":  s.SubUpdated,
 		"selected":     s.Selected,
-		"groups":       trafficGroupsJSON(),
+		"groups":       groupRouteJSON(s, store.NormalizeCore(s.Core)),
 		"balance_pool": len(balancePool(s)),
 		"init":         svc.Kind(),
 		"root":         store.Root(),

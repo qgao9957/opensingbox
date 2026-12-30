@@ -397,11 +397,14 @@ type Settings struct {
 	SubUpdated   string      `json:"sub_updated"`
 	Selected     string      `json:"selected"`
 	BalancePool  int         `json:"balance_pool"` // 负载均衡组里参与轮询的节点数（按测速取最快的 N 个）
-	Nodes        []Node      `json:"nodes"`
-	DNS          DNS         `json:"dns"`
-	TUN          TUN         `json:"tun"`
-	Lists        Lists       `json:"lists"`
-	Limits       Limits      `json:"limits"`
+	// GroupRoutes 是「每类流量单独指定出口」：key = 类别名（YouTube / Telegram …），
+	// value = follow（跟随当前策略）/ direct / auto / balance / 某个节点 tag。空或没写 = follow。
+	GroupRoutes map[string]string `json:"group_routes"`
+	Nodes       []Node            `json:"nodes"`
+	DNS         DNS               `json:"dns"`
+	TUN         TUN               `json:"tun"`
+	Lists       Lists             `json:"lists"`
+	Limits      Limits            `json:"limits"`
 }
 
 // Default 返回一份可以立即运行的默认设置。

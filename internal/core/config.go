@@ -204,11 +204,16 @@ func Build(s *store.Settings) (map[string]any, error) {
 		// 免得被后面的 geosite-cn / geoip-cn 误判成直连（Telegram 的 IP 段尤其容易）。
 		if final != "direct" {
 			for _, g := range TrafficGroups {
+				// 每类可以单独指定出口（面板「分流策略」里改），没指定就跟随当前策略
+				out := GroupOutbound(s.GroupRoutes, g.Name, final, nodeTags, false)
+				if out == "direct" {
+					continue
+				}
 				if len(g.Domains) > 0 {
-					routeRules = append(routeRules, map[string]any{"domain_suffix": g.Domains, "outbound": final})
+					routeRules = append(routeRules, map[string]any{"domain_suffix": g.Domains, "outbound": out})
 				}
 				if len(g.CIDRs) > 0 {
-					routeRules = append(routeRules, map[string]any{"ip_cidr": g.CIDRs, "outbound": final})
+					routeRules = append(routeRules, map[string]any{"ip_cidr": g.CIDRs, "outbound": out})
 				}
 			}
 		}
@@ -300,6 +305,39 @@ func procRule(procs []string, outbound string) map[string]any {
 }
 
 // routeRuleSets 只在规则模式下加载国内规则集，全局/直连模式不必白下载。
+// RouteFollow 表示「这类流量跟随当前代理策略」（等价于没单独指定）。
+const RouteFollow = "follow"
+
+// GroupOutbound 决定某一类流量最终走哪个出口。
+//
+// 取值：follow（跟随当前策略）/ direct（直连）/ auto（自动优选）/ balance（负载均衡）/
+// 某个节点 tag。单条规则直接指向节点 tag 在两个内核里都合法（节点本身就是出站），
+// 所以「Netflix 固定走某个节点」不需要额外造一个策略组。
+// 指定的节点被跳过（比如 sing-box 跑不了 naive）时退回跟随当前策略，避免配置校验不过。
+func GroupOutbound(routes map[string]string, group, fallback string, names []string, withBalance bool) string {
+	r := strings.TrimSpace(routes[group])
+	switch r {
+	case "", RouteFollow:
+		return fallback
+	case "direct":
+		return "direct"
+	case "auto":
+		return "auto"
+	case "balance":
+		if withBalance {
+			return "balance"
+		}
+		// sing-box 没有 load-balance 出站，退成自动优选
+		return "auto"
+	}
+	for _, n := range names {
+		if n == r {
+			return r
+		}
+	}
+	return fallback
+}
+
 // TrafficGroup 是一类需要单独识别分流的流量（机场套餐里最常被问的几类）。
 type TrafficGroup struct {
 	Name    string   // 面板里显示的名字

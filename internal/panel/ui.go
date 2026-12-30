@@ -637,8 +637,10 @@ function latCell(ms,err){
   return td;
 }
 
+let lastNodes=[];
 async function loadNodes(){
   const d=await api('/api/nodes');
+  lastNodes=d.nodes||[];
   const sel=$('#node-select');
   sel.innerHTML='<option value="auto">自动优选（auto）</option><option value="balance">负载均衡（balance）</option>';
   const tb=$('#node-body');tb.innerHTML='';
@@ -763,12 +765,50 @@ async function runLatency(mode,btn){
 $('#lat-tcp').onclick=()=>runLatency('tcp',$('#lat-tcp'));
 $('#lat-real').onclick=()=>runLatency('real',$('#lat-real'));
 
-/* 分流识别：显示内置按类别分流的流量，统一走当前代理策略 */
+/* 分流策略：每类流量一个下拉，可单独指定出口（跟随当前策略 / 直连 / 自动优选 / 负载均衡 / 指定节点） */
+function outLabel(v){
+  if(v==='follow')return '跟随当前策略';
+  if(v==='direct')return '直连';
+  if(v==='auto')return '自动优选（auto）';
+  if(v==='balance')return '负载均衡（balance）';
+  return v;
+}
+
 function renderTraffic(groups){
   const box=$('#traffic-box');if(!box)return;
   if(!groups.length){box.innerHTML='';return}
-  const tags=groups.map(g=>'<span class="tag" style="margin:0 6px 6px 0">'+g.name+'</span>').join('');
-  box.innerHTML='<div class="hint" style="margin:0 0 6px"><b>流量识别分流</b>（这几类会单独识别，统一走当前代理策略；其余按规则/国内直连判定）</div>'+tags;
+  const wrap=document.createElement('div');
+  const head=document.createElement('div');
+  head.className='hint';
+  head.innerHTML='<b>分流策略</b>（每类可单独指定出口；「跟随当前策略」= 跟节点页上面选的策略走）';
+  head.style.margin='0 0 8px';
+  wrap.appendChild(head);
+  const tb=document.createElement('table');
+  tb.innerHTML='<thead><tr><th style="width:150px">流量类别</th><th style="width:230px">出口</th><th>当前生效</th></tr></thead>';
+  const body=document.createElement('tbody');
+  groups.forEach(g=>{
+    const tr=document.createElement('tr');
+    const td0=document.createElement('td');td0.textContent=g.name;
+    const td1=document.createElement('td');
+    const sel=document.createElement('select');sel.className='i';sel.style.width='220px';
+    const opts=[['follow','跟随当前策略'],['direct','直连'],['auto','自动优选（auto）'],['balance','负载均衡（balance）']];
+    opts.forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;sel.appendChild(o)});
+    const grp=document.createElement('optgroup');grp.label='指定节点';
+    (lastNodes||[]).forEach(n=>{const o=document.createElement('option');o.value=n.tag;o.textContent=n.tag;grp.appendChild(o)});
+    sel.appendChild(grp);
+    sel.value=g.route||'follow';
+    sel.onchange=async()=>{
+      const r=await api('/api/traffic',{method:'POST',body:JSON.stringify({group:g.name,out:sel.value})});
+      if(r.warn){toast(r.warn,true)}else{toast(g.name+' 出口已改为 '+outLabel(sel.value))}
+      loadNodes().catch(()=>{});
+    };
+    td1.appendChild(sel);
+    const td2=document.createElement('td');td2.className='mono';td2.textContent=outLabel(g.out||'auto');
+    tr.append(td0,td1,td2);body.appendChild(tr);
+  });
+  tb.appendChild(body);
+  wrap.appendChild(tb);
+  box.innerHTML='';box.appendChild(wrap);
 }
 const linesOf=id=>$(id).value.split('\n').map(x=>x.trim()).filter(Boolean);
 $('#lists-save').onclick=async()=>{
