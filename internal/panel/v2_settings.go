@@ -169,6 +169,8 @@ type exportPayload struct {
 	Subs     []store.SubSource `json:"subs"`
 	Nodes    []store.Node      `json:"nodes"`
 	Groups   map[string]string `json:"group_routes"`
+	Chains   []store.Chain     `json:"chains,omitempty"`
+	Share    *store.Share      `json:"share,omitempty"`
 }
 
 func (sv *Server) handleV2Export(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +187,8 @@ func (sv *Server) handleV2Export(w http.ResponseWriter, r *http.Request) {
 		Lists:    s.Lists,
 		UI:       s.UI,
 		Groups:   s.GroupRoutes,
+		Chains:   s.Chains,
+		Share:    &s.Share,
 	}
 	if q.Get("subs") != "0" {
 		p.Subs = s.Subs
@@ -244,6 +248,13 @@ func (sv *Server) handleV2Import(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(p.Groups) > 0 {
 		s.GroupRoutes = p.Groups
+	}
+	if p.Chains != nil {
+		s.Chains = store.SanitizeChains(p.Chains)
+	}
+	if p.Share != nil {
+		s.Share = *p.Share
+		s.Share.Normalize(s.PanelPort)
 	}
 	if err := s.Save(); err != nil {
 		writeJSON(w, 500, map[string]any{"error": err.Error()})

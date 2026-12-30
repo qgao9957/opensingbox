@@ -2,6 +2,31 @@
 
 ## 未发布
 
+- **新增「设置 → 链式代理」页**（前置跳板 → 落地节点，多跳一次）：
+  - 一条链 = 前置线路 + 落地节点。落地节点会被复制成一个新出站，再挂上前置：
+    sing-box 写出站 `detour`，mihomo 写代理 `dialer-proxy`，所以链路和普通节点完全同构。
+  - 链路可以直接当默认出口（设置 → 出站节点），也可以在「目标分流」里给某一类流量单独指派，
+    订阅分享（`/sub/<token>`，含 `?target=clash`）里同样会导出这些链。
+  - 前置可以是某个节点、`auto`（延迟最低的节点当跳板）或 `proxy`（跟着代理页选中的节点走）；
+    最多 20 条，链名最长 20 字，名字前统一加 `🔗 ` 前缀方便和节点区分。
+  - 面板会逐条解释为什么没生效：落地节点不存在（订阅更新后改名）、节点在当前内核下不可用
+    （naive 需要 mihomo 1.19.36+ 或带 cronet 的 sing-box）、前置和落地是同一个节点等。
+  - 生成结果用真内核校验过：`sing-box 1.14.11 check` 会把 `detour` 当地址依赖解析，
+    `mihomo 1.19.36 -t` 通过 `dialer-proxy` 配置；单测见 `internal/core/chain_test.go`。
+  - 新增接口 `/api/v2/chain`（GET 列表 + 可选节点；POST `add` / `update` / `toggle` / `remove` / `clear`），
+    改完立即重新生成配置并重启内核，失败会回一条 `warn`。
+
+- **新增「设置 → 共享网络」页**（把代理端口开给局域网设备）：
+  - 开关 + 共享端口（默认 7891，避开本机 7890 与面板端口）+ 可选的账号密码（可一键随机生成）。
+  - 内核侧：sing-box 多一个 `mixed` 入站 `share-in`（Listen 0.0.0.0，开了认证带 `users`）；
+    mihomo 打开 `allow-lan`、`bind-address: "*"`，并在 `listeners` 里加同名 mixed 监听。
+  - 页面上直接给出可复制的 `http://用户:密码@IP:端口`、`socks5://…`、主机 / 端口、订阅链接，
+    以及 `clash://install-config` 一键导入链接；「正在使用的设备」按连接来源 IP 聚合连接数与上下行。
+  - 「共享网络」的图标 / 名称 / 地区沿用「后端设置 → 路由器标识」。
+  - 新增接口 `/api/v2/share`（GET 地址与开关；POST 改开关 / 端口 / 认证，`regen:true` 重生成密码）。
+  - 导出 / 导入（`/api/v2/export`、`/api/v2/import`）现在也会带上链表与共享设置。
+  - 新文件：`internal/store/chain.go`、`internal/core/chain.go`、`internal/panel/v2_chain.go`，含单测。
+
 - **新增「设置 → API」页**（复刻 Open-Box 的权限组 / API Key / 操作审计）：
   - 权限组：内置三档 —— 只读（只能 GET）、运维（还能启停内核、切模式、测速、断连接）、管理员（含改设置、
     订阅、导入导出、管密钥）。作用域是 read / control / config，`store.KeyCan` 判断。

@@ -104,14 +104,23 @@ func Build(s *store.Settings) (map[string]any, error) {
 		nodeTags = append(nodeTags, n.Tag)
 	}
 
-	outbounds := make([]any, 0, len(nodes)+4)
+	// 链式代理：落地节点复制一份、挂上前置，选出口时可以像普通节点一样直接选中
+	chainPlans := planChains(s, singBoxUsable)
+	chainOutbounds := singBoxChains(s)
+	chainTags := chainNames(chainPlans)
+	// allTags 是「可以当出口用」的全部 tag：节点 + 链
+	allTags := make([]string, 0, len(nodeTags)+len(chainTags))
+	allTags = append(allTags, nodeTags...)
+	allTags = append(allTags, chainTags...)
+
+	outbounds := make([]any, 0, len(nodes)+len(chainOutbounds)+4)
 	final := "direct"
 	if len(nodeTags) > 0 {
 		outbounds = append(outbounds, map[string]any{
 			"type":      "selector",
 			"tag":       "proxy",
-			"outbounds": append([]string{"auto"}, nodeTags...),
-			"default":   pickDefault(s.Selected, nodeTags),
+			"outbounds": append([]string{"auto"}, allTags...),
+			"default":   pickDefault(s.Selected, allTags),
 		})
 		outbounds = append(outbounds, map[string]any{
 			"type":      "urltest",
@@ -122,6 +131,7 @@ func Build(s *store.Settings) (map[string]any, error) {
 			"tolerance": 50,
 		})
 		outbounds = append(outbounds, nodes...)
+		outbounds = append(outbounds, chainOutbounds...)
 		final = "proxy"
 	}
 	outbounds = append(outbounds,
@@ -220,7 +230,7 @@ func Build(s *store.Settings) (map[string]any, error) {
 		cnOut := "direct"
 		if final != "direct" {
 			if g, ok := FindGroup("国内"); ok {
-				cnOut = GroupOutbound(s.GroupRoutes, g, final, nodeTags, false)
+				cnOut = GroupOutbound(s.GroupRoutes, g, final, allTags, false)
 			}
 		}
 		cnRules := func() []any {
@@ -241,7 +251,7 @@ func Build(s *store.Settings) (map[string]any, error) {
 				}
 				continue
 			}
-			out := GroupOutbound(s.GroupRoutes, g, final, nodeTags, false)
+			out := GroupOutbound(s.GroupRoutes, g, final, allTags, false)
 			if out == "direct" {
 				continue
 			}
@@ -263,9 +273,32 @@ func Build(s *store.Settings) (map[string]any, error) {
 		// 其他 = 兜底：没被上面任何一类命中的流量
 		if final != "direct" {
 			if g, ok := FindGroup("其他"); ok {
-				routeFinal = GroupOutbound(s.GroupRoutes, g, final, nodeTags, false)
+				routeFinal = GroupOutbound(s.GroupRoutes, g, final, allTags, false)
 			}
 		}
+	}
+
+	// 共享网络：局域网其它设备直接连这个 mixed 入口（可选账号密码）
+	inbounds := []any{
+		map[string]any{
+			"type":           "tun",
+			"tag":            "tun-in",
+			"interface_name": "opensingbox0",
+			"address":        []string{tunAddress},
+			"mtu":            mtu,
+			"auto_route":     true,
+			"strict_route":   false,
+			"stack":          stack,
+		},
+		map[string]any{
+			"type":        "mixed",
+			"tag":         "mixed-in",
+			"listen":      "127.0.0.1",
+			"listen_port": 7890,
+		},
+	}
+	if in := shareInbound(s); in != nil {
+		inbounds = append(inbounds, in)
 	}
 
 	cfg := map[string]any{
@@ -283,24 +316,7 @@ func Build(s *store.Settings) (map[string]any, error) {
 			"final":    dnsFinal,
 			"strategy": "prefer_ipv4",
 		},
-		"inbounds": []any{
-			map[string]any{
-				"type":           "tun",
-				"tag":            "tun-in",
-				"interface_name": "opensingbox0",
-				"address":        []string{tunAddress},
-				"mtu":            mtu,
-				"auto_route":     true,
-				"strict_route":   false,
-				"stack":          stack,
-			},
-			map[string]any{
-				"type":        "mixed",
-				"tag":         "mixed-in",
-				"listen":      "127.0.0.1",
-				"listen_port": 7890,
-			},
-		},
+		"inbounds":  inbounds,
 		"outbounds": outbounds,
 		"route": map[string]any{
 			"rules":                   routeRules,

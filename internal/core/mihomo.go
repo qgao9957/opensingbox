@@ -16,6 +16,13 @@ import (
 // BuildMihomo 把设置编成 mihomo 配置结构；skipped 是因为内核能力/字段不全被跳过的节点名。
 func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	proxies, names, skipped := mihomoProxies(s)
+	// 链式代理：落地代理复制一份、挂上 dialer-proxy，和普通节点一样能被选中
+	chainProxies, chainNames, chainSkipped := mihomoChains(s)
+	proxies = append(proxies, chainProxies...)
+	skipped = append(skipped, chainSkipped...)
+	allNames := make([]string, 0, len(names)+len(chainNames))
+	allNames = append(allNames, names...)
+	allNames = append(allNames, chainNames...)
 
 	tunAddrStack := strings.TrimSpace(strings.ToLower(s.TUN.Stack))
 	switch tunAddrStack {
@@ -69,7 +76,8 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 
 	root := omap{
 		kv("mixed-port", 7890),
-		kv("allow-lan", false),
+		kv("allow-lan", s.Share.On),
+		kv("bind-address", "*"),
 		kv("mode", "rule"),
 		kv("log-level", "info"),
 		kv("ipv6", false),
@@ -84,23 +92,27 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		kv("dns", dnsBlock),
 	}
 
-	if len(names) > 0 {
+	if len(allNames) > 0 {
 		root = append(root,
 			kv("proxies", proxies),
-			kv("proxy-groups", proxyGroups(names, s.Selected, balanceMembers(names, s))),
+			kv("proxy-groups", proxyGroups(allNames, s.Selected, balanceMembers(names, s), chainNames)),
 		)
 	} else {
 		root = append(root, kv("proxies", []any{}))
 	}
+	// 共享网络：再开一个 mixed 监听给局域网设备用，日志里能看出是谁在用（listeners 名字固定 share-in）
+	if s.Share.On {
+		root = append(root, kv("listeners", []any{shareListener(s)}))
+	}
 
 	// 名单优先于模式默认：直连模式不代理，名单也就不必再生效。
 	forceProxy := "DIRECT"
-	if len(names) > 0 {
+	if len(allNames) > 0 {
 		forceProxy = "proxy"
 	}
 	// 选了负载均衡，所有「该走代理」的规则直接打到 balance 组，
 	// 不然默认还是 proxy 组里那个固定节点，等于没轮询。
-	if len(names) > 0 && s.Selected == store.SelectedBalance {
+	if len(allNames) > 0 && s.Selected == store.SelectedBalance {
 		forceProxy = "balance"
 	}
 	rules := []any{}
@@ -140,7 +152,7 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	// 这样「选中节点」始终由 proxy 组决定，不会被 clash 的 GLOBAL 组抢走。
 	switch store.NormalizeMode(s.Mode) {
 	case store.ModeGlobal:
-		if len(names) > 0 {
+		if len(allNames) > 0 {
 			rules = append(rules, "MATCH,proxy")
 		} else {
 			rules = append(rules, "MATCH,DIRECT")
@@ -152,7 +164,7 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		// 明确走自己的出口，不会被 GEOSITE,cn / GEOIP,CN 抢走。
 		// 顺序来自「策略设置」里的命中顺序；「国内」也按它在列表里的位置插入，「其他」永远垫底。
 		outOf := func(g TrafficGroup) string {
-			out := GroupOutbound(s.GroupRoutes, g, forceProxy, names, true)
+			out := GroupOutbound(s.GroupRoutes, g, forceProxy, allNames, true)
 			if out == "direct" {
 				// mihomo 的内置直连策略要大写，写 direct 会报 proxy not found
 				return "DIRECT"
@@ -160,7 +172,7 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 			return out
 		}
 		cnOut := "DIRECT"
-		if len(names) > 0 {
+		if len(allNames) > 0 {
 			if g, ok := FindGroup("国内"); ok {
 				cnOut = outOf(g)
 			}
@@ -196,7 +208,7 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 			rules = append(rules, "GEOSITE,cn,"+cnOut, "GEOIP,CN,"+cnOut)
 		}
 		finalOut := "DIRECT"
-		if len(names) > 0 {
+		if len(allNames) > 0 {
 			finalOut = forceProxy
 			if g, ok := FindGroup("其他"); ok {
 				finalOut = outOf(g)
@@ -259,7 +271,7 @@ func domainPolicyKey(list []string) string {
 	return strings.Join(keys, ",")
 }
 
-func proxyGroups(names []string, selected string, pool []string) []any {
+func proxyGroups(names []string, selected string, pool []string, chains []string) []any {
 	members := make([]any, 0, len(names)+1)
 	picked := ""
 	if selected != "" && selected != "auto" && containsStr(names, selected) {
@@ -272,8 +284,13 @@ func proxyGroups(names []string, selected string, pool []string) []any {
 			members = append(members, n)
 		}
 	}
-	auto := make([]any, 0, len(names))
-	for _, n := range names {
+	// auto（urltest）只放真实节点：链本身是「节点 + 前置」，塞进去等于同一个落地点测两次
+	nodeCount := len(names) - len(chains)
+	auto := make([]any, 0, nodeCount)
+	for i, n := range names {
+		if i >= nodeCount {
+			break
+		}
 		auto = append(auto, n)
 	}
 	// 负载均衡组：只在测速最快的那几个里轮询，避免每几个包就跳到一个不可用的节点上。

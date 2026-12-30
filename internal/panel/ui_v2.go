@@ -106,7 +106,7 @@ pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:1
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1};
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1,chain:null,share:null};
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
@@ -505,7 +505,7 @@ function renderSetting(){
  $('topActions').innerHTML='';
  var tab=S.tab.set;
  function T(k,label){return '<button class="tab'+(tab===k?' on':'')+'" data-tk="set" data-tab="'+k+'">'+label+'</button>'}
- var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('dns','DNS')+T('panel','前端面板')+T('api','API')+T('core','后端设置')+'</div>';
+ var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('chain','链式代理')+T('share','共享网络')+T('dns','DNS')+T('panel','前端面板')+T('api','API')+T('core','后端设置')+'</div>';
  if(tab==='sub'){
   S.subs=S.subs||{};
   html+='<div class="card" style="margin-bottom:12px"><h3>新增订阅<span class="r">支持 Clash YAML / sing-box JSON / 通用 base64</span></h3>'
@@ -543,6 +543,68 @@ function renderSetting(){
    +'<div class="sect">强制直连的域名</div><textarea id="ddom" rows="3" style="width:100%">'+esc((l.direct_domains||[]).join('\n'))+'</textarea>'
    +'<div class="sect">强制走代理的域名</div><textarea id="pdom" rows="3" style="width:100%">'+esc((l.proxy_domains||[]).join('\n'))+'</textarea>'
    +'<div class="flex" style="margin-top:10px"><button class="pri" data-act="saveLists">保存并重启</button></div></div>';
+ } else if(tab==='chain'){
+  if(!S.chain)loadChain();
+  var ch=(S.chain&&S.chain.chains)||[], nd=(S.chain&&S.chain.nodes)||[];
+  var live=(S.chain&&S.chain.live)||0, coreName=(S.chain&&S.chain.core)||S.status.core||'';
+  html+='<div class="card" style="margin-bottom:12px"><h3>链式代理<span class="r"><button class="pri sm" data-act="chainnew">新建链路</button></span></h3>'
+   +'<div class="mini">一条链 = 前置线路 + 落地节点：流量先从前置那条线路出去，再由落地节点出网（多跳一次，用于中转提速或让落地点更干净）。'
+   +'落地节点会被复制成一个新的出站，所以链路和普通节点一样能当默认出口，也能在「目标分流」里单独指派。</div>'
+   +'<div class="hr"></div><div class="flex"><span class="badge">'+esc(ch.length)+' 条</span><span class="badge g">生效 '+esc(live)+'</span><span class="badge">'+esc(coreName)+'</span>'
+   +'<span class="mini">最多 '+esc((S.chain&&S.chain.max)||20)+' 条 · 节点 '+esc(nd.length)+' 个</span></div></div>';
+
+  if(!ch.length){
+   html+='<div class="card"><div class="empty">还没有链路</div><div class="mini" style="margin-top:8px">点右上角「新建链路」，选一条前置（比如香港中转）和一个落地（比如日本落地），保存后会自动下发到内核。</div></div>';
+  } else {
+   html+='<div class="card"><table><thead><tr><th>链路</th><th>前置 → 落地</th><th>状态</th><th class="r">操作</th></tr></thead><tbody>';
+   ch.forEach(function(c){
+    html+='<tr><td><b>'+esc(c.name)+'</b><div class="mini mono">'+esc(c.tag)+'</div>'+(c.note?'<div class="mini">'+esc(c.note)+'</div>':'')+'</td>'
+     +'<td class="mini">'+esc(c.front_label)+' <span class="badge">→</span> '+esc(c.back_label)+(c.back_type?' <span class="badge">'+esc(c.back_type)+'</span>':'')+'</td>'
+     +'<td>'+(c.active?'<span class="badge g">生效</span>':'<span class="badge y">未生效</span><div class="mini">'+esc(c.reason||'')+'</div>')+(c.enabled?'':'<div class="mini">已停用</div>')+'</td>'
+     +'<td class="r"><button class="sm" data-act="chainedit" data-id="'+esc(c.id)+'">编辑</button>'
+     +'<button class="sm" data-act="chaintoggle" data-id="'+esc(c.id)+'">'+(c.enabled?'停用':'启用')+'</button>'
+     +'<button class="sm" data-act="chainremove" data-id="'+esc(c.id)+'" data-name="'+esc(c.name)+'">删除</button></td></tr>';
+   });
+   html+='</tbody></table></div>';
+  }
+  html+='<div class="card" style="margin-top:12px"><h3>怎么用</h3>'
+   +'<div class="mini">建好链路后：<b>设置 → 出站节点</b> 里可以直接把它选成默认出口；<b>设置 → 目标分流</b> 里也能让某一类流量（比如 Netflix）单独走这条链。'
+   +'链路名前面带一个 🔗，和普通节点区分开；订阅分享（/sub/&lt;token&gt;）里同样会导出这些链。</div>'
+   +'<div class="hr"></div><div class="mini">前置选「自动优选」时，跳板会用延迟最低的节点，节点挂了会自动换；选「当前策略组」则跟着代理页里选中的节点走。</div></div>';
+ } else if(tab==='share'){
+  if(!S.share)loadShare();
+  var sv2=S.share||{}, sh=sv2.share||{};
+  var on=!!sh.on, auth=!!sh.auth;
+  html+='<div class="card" style="margin-bottom:12px"><h3>局域网共享<span class="r"><button class="pri sm" data-act="sharesave">保存并应用</button></span></h3>'
+   +'<div class="row"><div><div class="name">开启共享</div><div class="sub">把代理端口开给同一个局域网里的手机、电视、另一台电脑；关掉只服务本机。</div></div>'
+   +'<div class="right"><button class="switch'+(on?' on':'')+'" data-bool="1" id="shOn"><i></i></button></div></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:90px">共享端口</span>'
+   +'<input id="shPort" type="number" value="'+esc(sh.port||7891)+'" style="width:110px"><span class="mini">默认 7891，不能和本机 7890 / 面板端口冲突</span></div>'
+   +'<div class="row" style="margin-top:10px"><div><div class="name">需要账号密码</div><div class="sub">开启后其它设备要先填用户名和密码才能用；家里自用可以关掉。</div></div>'
+   +'<div class="right"><button class="switch'+(auth?' on':'')+'" data-bool="1" id="shAuth"><i></i></button></div></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:90px">用户名</span><input id="shUser" type="text" value="'+esc(sh.user||'')+'" style="width:150px">'
+   +'<span class="sect" style="margin:0 0 0 10px">密码</span><input id="shPass" type="text" value="'+esc(sh.pass||'')+'" style="width:190px">'
+   +'<button class="sm" data-act="sharegen">随机生成</button></div>'
+   +'<div class="mini" style="margin-top:8px">改端口或开关后内核会重启一次（几秒），已连上的设备需要重新连。</div></div>';
+
+  html+='<div class="card" style="margin-bottom:12px"><h3>连接信息<span class="r">'+esc((sv2.lan_ip||'')||'未取到本机地址')+'</span></h3>';
+  if(!on){
+   html+='<div class="empty">还没开启共享</div><div class="mini" style="margin-top:8px">打开上面的开关并保存，这里就会出现给其它设备填的地址。</div>';
+  } else {
+   html+='<div class="kv"><span>HTTP 代理</span><b class="mono">'+esc(sv2.http||'')+'</b></div>'
+    +'<div class="kv"><span>SOCKS5 代理</span><b class="mono">'+esc(sv2.socks||'')+'</b></div>'
+    +'<div class="kv"><span>主机 / 端口</span><b class="mono">'+esc((sv2.lan_ip||'')+':'+(sh.port||7891))+'</b></div>'
+    +(sv2.sub?('<div class="kv"><span>订阅链接</span><b class="mono" style="word-break:break-all">'+esc(sv2.sub)+'</b></div>'):'')
+    +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="sharecopy" data-v="'+esc(sv2.http||'')+'">复制 HTTP 地址</button>'
+    +'<button class="sm" data-act="sharecopy" data-v="'+esc(sv2.socks||'')+'">复制 SOCKS 地址</button>'
+    +(sv2.clash?('<a class="sm" href="'+esc(sv2.clash)+'">一键导入 Clash</a>'):'')
+    +(sv2.sub?'<button class="sm" data-act="sharecopy" data-v="'+esc(sv2.sub)+'">复制订阅链接</button>':'')+'</div>'
+    +'<div class="hr"></div><div class="mini">手机 / 电视里把「HTTP 代理」或「SOCKS5 代理」填进去就行（同一 Wi-Fi 下）；要按节点分流、看延迟，就用订阅链接或一键导入。</div>';
+  }
+  html+='</div>';
+
+  html+='<div class="card"><h3>正在使用的设备<span class="r"><button class="sm" data-act="sharedev">刷新</button></span></h3>'
+   +'<div id="shDevBox" class="mini">点「刷新」看当前连到这台设备的来源 IP。</div></div>';
  } else if(tab==='dns'){
   loadSettings();
   var d=(S.settings&&S.settings.dns)||{};
@@ -719,6 +781,62 @@ function v2txt(key,val,ph,w){return '<input type="text" data-ui="'+key+'" value=
 function v2sw(key,on){return '<button class="switch'+(on?' on':'')+'" data-ui="'+key+'" data-bool="1"><i></i></button>'}
 /* 反向开关：界面上显示「开」，存下去是 false（audit_off 这种默认开的字段用） */
 function v2swInv(key,on){return '<button class="switch'+(on?' on':'')+'" data-ui="'+key+'" data-bool="1" data-inv="1"><i></i></button>'}
+/* ---------------- 设置 → 链式代理 / 共享网络 ---------------- */
+function loadChain(){
+ api('/api/v2/chain').then(function(d){S.chain=d;if(S.page==='setting'&&S.tab.set==='chain')renderSetting()}).catch(function(e){toast(e.message)});
+}
+function loadShare(){
+ api('/api/v2/share').then(function(d){S.share=d;if(S.page==='setting'&&S.tab.set==='share')renderSetting()}).catch(function(e){toast(e.message)});
+}
+/* 节点下拉：按订阅分组，当前内核用不了的节点也列出来但标注一下 */
+function nodeOpts(cur){
+ var bySrc={};
+ ((S.chain&&S.chain.nodes)||[]).forEach(function(n){var k=n.source||'未分组';(bySrc[k]=bySrc[k]||[]).push(n)});
+ var h='';
+ Object.keys(bySrc).forEach(function(k){
+  h+='<optgroup label="'+esc(k)+'">';
+  bySrc[k].forEach(function(n){
+   h+='<option value="'+esc(n.tag)+'"'+(cur===n.tag?' selected':'')+'>'+esc(n.tag)+' · '+esc(n.type)+(n.usable?'':'（当前内核不可用）')+'</option>';
+  });
+  h+='</optgroup>';
+ });
+ return h;
+}
+function openChainModal(id){
+ var list=(S.chain&&S.chain.chains)||[], c=null;
+ list.forEach(function(x){if(x.id===id)c=x});
+ var name=c?c.name:'', front=c?c.front:'auto', back=c?c.back:'', note=c?c.note:'';
+ var h='<h3>'+(c?'编辑链路':'新建链路')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">链路名称</div><input id="chname" type="text" value="'+esc(name)+'" placeholder="例如 香港中转→日本落地" style="width:100%" maxlength="20">'
+  +'<div class="sect">前置线路（从哪条线出去）</div><select id="chfront" style="width:100%">'
+  +((S.chain&&S.chain.fronts)||[]).map(function(f){return '<option value="'+esc(f.value)+'"'+(front===f.value?' selected':'')+'>'+esc(f.label)+'</option>'}).join('')+nodeOpts(front)+'</select>'
+  +'<div class="sect">落地节点（由谁出网）</div><select id="chback" style="width:100%"><option value="">选择落地节点…</option>'+nodeOpts(back)+'</select>'
+  +'<div class="sect">备注（可空）</div><input id="chnote" type="text" value="'+esc(note)+'" placeholder="例如 只给 Netflix 用" style="width:100%">'
+  +'<div class="mini" style="margin-top:10px">落地节点会被复制成一个新的出站再挂上前置；同一条链改了落地就是另一条线路，原有选择需要重新选一次。</div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="chainsave" data-id="'+esc(c?c.id:'')+'">保存</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+function shareCopy(v){
+ if(!v){toast('没有可复制的地址');return}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(v).then(function(){toast('已复制')},function(){toast('复制失败，手动选中吧')})}
+ else{toast('请手动选中复制')}
+}
+function shareDevices(){
+ api('/api/conns').then(function(d){
+  var box=$('shDevBox');if(!box)return;
+  var g={};
+  (d.conns||[]).forEach(function(c){var k=c.source||'未知';g[k]=g[k]||{n:0,dn:0,up:0,chain:{}};g[k].n++;g[k].dn+=c.down||0;g[k].up+=c.up||0;if(c.chain)g[k].chain[c.chain]=1});
+  var arr=Object.keys(g).map(function(k){return {k:k,v:g[k]}}).sort(function(a,b){return b.v.n-a.v.n});
+  if(!arr.length){box.innerHTML='<div class="empty">当前没有连接</div>';return}
+  var h='<table><thead><tr><th>来源 IP</th><th class="r">连接</th><th>走的出口</th><th class="r">下行 / 上行</th></tr></thead><tbody>';
+  arr.forEach(function(x){
+   var outs=Object.keys(x.v.chain).slice(0,3).map(function(s){return '<span class="badge">'+esc(s)+'</span>'}).join(' ');
+   h+='<tr><td class="mono">'+esc(x.k)+'</td><td class="r">'+x.v.n+'</td><td>'+outs+'</td><td class="r">'+fb(x.v.dn)+' / '+fb(x.v.up)+'</td></tr>';
+  });
+  h+='</tbody></table>';
+  box.innerHTML=h;
+ }).catch(function(e){var box=$('shDevBox');if(box)box.textContent=e.message});
+}
 /* ---------------- 设置 → API ---------------- */
 function loadAPI(){
  var q=encodeURIComponent(S.apiQ||''),ty=encodeURIComponent(S.apiType||''),gp=encodeURIComponent(S.apiGroup||'');
@@ -873,6 +991,26 @@ function act(name,d,el){
   if(!confirm('清空所有节点的健康历史？测速结果（latency.json）不受影响。'))return;
   api('/api/v2/score','POST',{action:'reset'}).then(function(r){S.score=r;toast('已清空健康历史');if(S.page==='score')renderScore()}).catch(function(e){toast(e.message)});
   return}
+ if(name==='chainnew'){openChainModal();return}
+ if(name==='chainedit'){openChainModal(d.id);return}
+ if(name==='chainsave'){
+  var cb={action:(d.id?'update':'add'),name:(($('chname')||{}).value||'').trim(),front:(($('chfront')||{}).value||''),back:(($('chback')||{}).value||''),note:(($('chnote')||{}).value||'').trim()};
+  if(d.id)cb.id=d.id;
+  toast('保存链路…');
+  api('/api/v2/chain','POST',cb).then(function(r){S.chain=r;closeModal();toast('已保存'+(r&&r.warn?('：'+r.warn):''));renderSetting()}).catch(function(e){toast('保存失败：'+e.message)});
+  return}
+ if(name==='chaintoggle'){api('/api/v2/chain','POST',{action:'toggle',id:d.id}).then(function(r){S.chain=r;toast('已切换');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='chainremove'){if(!confirm('删除链路「'+(d.name||'')+'」？用它的分流和默认出口会退回自动优选。'))return;
+  api('/api/v2/chain','POST',{action:'remove',id:d.id}).then(function(r){S.chain=r;toast('已删除');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='sharesave'){
+  var son=$('shOn'),sau=$('shAuth');
+  var sb={on:!!(son&&son.classList.contains('on')),port:Number(($('shPort')||{}).value||7891),auth:!!(sau&&sau.classList.contains('on')),user:(($('shUser')||{}).value||'').trim(),pass:(($('shPass')||{}).value||'').trim()};
+  toast('保存并重启内核…');
+  api('/api/v2/share','POST',sb).then(function(r){S.share=r;toast('已保存'+(r&&r.warn?('：'+r.warn):''));renderSetting()}).catch(function(e){toast('保存失败：'+e.message)});
+  return}
+ if(name==='sharegen'){api('/api/v2/share','POST',{regen:true,auth:true}).then(function(r){S.share=r;toast('已生成新密码');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='sharecopy'){shareCopy(d.v);return}
+ if(name==='sharedev'){shareDevices();return}
  if(name==='closemodal'){closeModal();return}
  if(name==='keynew'){openKeyModal();return}
  if(name==='keycreate'){

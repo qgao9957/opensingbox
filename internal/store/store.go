@@ -407,6 +407,10 @@ type Settings struct {
 	Lists       Lists             `json:"lists"`
 	Limits      Limits            `json:"limits"`
 	UI          UIV2              `json:"ui"`
+	// Chains 是链式代理：前置跳板 → 落地节点。
+	Chains []Chain `json:"chains"`
+	// Share 是「共享网络」：把代理端口开给局域网里的其它设备。
+	Share Share `json:"share"`
 }
 
 // TestSite 是面板里可配置的测速／探测站点。
@@ -657,6 +661,8 @@ func Default() *Settings {
 		DNS:       DNS{Direct: "223.5.5.5", Proxy: "https://1.1.1.1/dns-query"},
 		TUN:       TUN{Address: "172.19.0.1/30", Stack: "gvisor", MTU: 9000},
 		UI:        DefaultUI(),
+		Chains:    []Chain{},
+		Share:     Share{Port: DefaultSharePort, User: "opensingbox", Pass: randHex(6)},
 	}
 }
 
@@ -680,6 +686,8 @@ func Load() (*Settings, error) {
 	s.Core = NormalizeCore(s.Core)
 	s.Mode = NormalizeMode(s.Mode)
 	s.UI.Normalize()
+	s.Chains = SanitizeChains(s.Chains)
+	s.Share.Normalize(s.PanelPort)
 	// 老版本订阅里 naive 可能被存成 http2 之类的别名，加载时统一成规范名
 	for i := range s.Nodes {
 		s.Nodes[i].Normalize()

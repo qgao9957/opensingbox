@@ -10,9 +10,15 @@ import "github.com/qgao9957/opensingbox/internal/store"
 // 只有 proxies 和 proxy-groups，不带 tun / dns，可以直接当配置或 proxy-provider 用。
 func RenderClashProvider(s *store.Settings) ([]byte, []string, error) {
 	proxies, names, skipped := mihomoProxies(s)
+	chainProxies, chainNames, chainSkipped := mihomoChains(s)
+	proxies = append(proxies, chainProxies...)
+	skipped = append(skipped, chainSkipped...)
+	allNames := make([]string, 0, len(names)+len(chainNames))
+	allNames = append(allNames, names...)
+	allNames = append(allNames, chainNames...)
 	root := omap{kv("proxies", proxies)}
-	if len(names) > 0 {
-		root = append(root, kv("proxy-groups", proxyGroups(names, s.Selected, balanceMembers(names, s))))
+	if len(allNames) > 0 {
+		root = append(root, kv("proxy-groups", proxyGroups(allNames, s.Selected, balanceMembers(names, s), chainNames)))
 	}
 	return encodeYAML(root), skipped, nil
 }
