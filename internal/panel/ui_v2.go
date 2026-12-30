@@ -1,0 +1,497 @@
+package panel
+
+// adminPageV2 是新版面板（复刻 Open-Box 布局）：左侧图标导航 + 概览/代理/连接/设置。
+// 旧版单页面仍然保留在 /admin/classic。
+const adminPageV2 = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{NAME}} · 面板</title>
+<style>
+:root{--bg:#0d151f;--rail:#101a26;--card:#16202c;--card2:#1b2634;--line:#25313f;--txt:#e9eff7;--mut:#8b9db4;--g:#34d18c;--y:#f2b53c;--r:#f2616a;--blue:#4aa8ff;--vio:#a78bfa}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+a{color:var(--blue);text-decoration:none}
+#app{display:flex;min-height:100vh}
+.rail{width:88px;flex:0 0 88px;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:6px;position:sticky;top:0;height:100vh}
+.logo{width:44px;height:44px;border-radius:12px;background:linear-gradient(160deg,#1f8f63,#34d18c);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:#06231a;margin-bottom:8px}
+.nav{width:70px;padding:9px 0 7px;border-radius:12px;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--mut);cursor:pointer;font-size:11px;border:0;background:none;font-family:inherit}
+.nav .ico{font-size:17px;line-height:1}
+.nav.on{background:#1d2b3c;color:#fff}
+.rail .foot{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:10px;color:var(--mut);padding-bottom:4px}
+.dotlive{width:8px;height:8px;border-radius:50%;background:var(--g);box-shadow:0 0 8px var(--g)}
+.dotlive.off{background:var(--r);box-shadow:0 0 8px var(--r)}
+main{flex:1;min-width:0;padding:14px 16px 70px}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.top h1{font-size:17px;margin:0;font-weight:600}
+.pill{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:999px;padding:2px 9px}
+.pill b{color:var(--txt);font-weight:600}
+.spacer{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.card h3{margin:0 0 10px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card h3 .r{margin-left:auto;font-weight:400;font-size:12px;color:var(--mut);display:flex;gap:8px;align-items:center}
+.grid{display:grid;gap:12px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:820px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.num{font-size:24px;font-weight:700;letter-spacing:.5px}
+.num small{font-size:12px;color:var(--mut);font-weight:400;margin-left:3px}
+.kv{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);padding:3px 0}
+.kv b{color:var(--txt);font-weight:600}
+.bar{height:6px;border-radius:99px;background:#22303f;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;border-radius:99px;background:var(--g)}
+.bar i.y{background:var(--y)}.bar i.r{background:var(--r)}.bar i.b{background:var(--blue)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--mut);border-radius:999px;padding:6px 14px;font-size:12.5px;cursor:pointer;font-family:inherit}
+.tab.on{background:#1f3b30;border-color:#2f6a53;color:#7ff0bd}
+.row{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card2);margin-bottom:8px;flex-wrap:wrap}
+.row .name{font-weight:600}
+.row .sub{font-size:11.5px;color:var(--mut)}
+.row .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select,input,button,textarea{font-family:inherit;font-size:12.5px}
+select,input[type=text],input[type=password],input[type=number],textarea{background:#111b26;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 8px;outline:none}
+select:focus,input:focus,textarea:focus{border-color:#2f6a53}
+button{background:#1e2b3b;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:6px 11px;cursor:pointer}
+button:hover{border-color:#3a4d63}
+button.pri{background:#1f7a58;border-color:#2b9b70;color:#eafff5}
+button.ghost{background:none}
+button.sm{padding:4px 8px;font-size:11.5px}
+.dots{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.dot{width:11px;height:11px;border-radius:50%;background:#2b3949;display:inline-block}
+.dot.g{background:#2fcb87}.dot.y{background:#e8ab34}.dot.r{background:#e35a63}.dot.w{background:#7dd3fc}
+.mini{font-size:11.5px;color:var(--mut)}
+.badge{font-size:11px;padding:1px 7px;border-radius:999px;background:#1e2b3b;color:var(--mut);border:1px solid var(--line)}
+.badge.g{color:#7ff0bd;border-color:#2f6a53;background:#16291f}
+.badge.y{color:#ffd68a;border-color:#6b5525;background:#2a2315}
+.badge.r{color:#ffb3b8;border-color:#6b2b30;background:#2a1719}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{text-align:left;padding:7px 6px;border-bottom:1px solid #1e2937;vertical-align:middle}
+th{color:var(--mut);font-weight:500;font-size:11.5px}
+td.r,th.r{text-align:right}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px}
+pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:10px;overflow:auto;font-size:11.5px;max-height:420px;margin:0}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1d2b3c;border:1px solid #34506b;color:#dbe9f8;padding:9px 16px;border-radius:999px;font-size:12.5px;z-index:99;opacity:0;transition:.2s;pointer-events:none}
+.toast.on{opacity:1}
+.hr{height:1px;background:var(--line);margin:12px 0}
+.switch{position:relative;width:38px;height:21px;border-radius:99px;background:#2a3949;border:0;cursor:pointer}
+.switch.on{background:#2b9b70}
+.switch i{position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;transition:.15s}
+.switch.on i{left:19px}
+.sect{font-size:12px;color:var(--mut);margin:14px 0 8px;letter-spacing:.3px}
+.flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.empty{color:var(--mut);font-size:12.5px;padding:14px 0;text-align:center}
+.mini-dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:4px}
+</style></head><body>
+<div id="app">
+<aside class="rail">
+  <div class="logo">OB</div>
+  <button class="nav" data-page="overview"><span class="ico">◎</span>概览</button>
+  <button class="nav" data-page="proxy"><span class="ico">🌐</span>代理</button>
+  <button class="nav" data-page="conn"><span class="ico">⇄</span>连接</button>
+  <button class="nav" data-page="setting"><span class="ico">⚙</span>设置</button>
+  <div class="foot"><span id="livedot" class="dotlive"></span><span id="livever">-</span><a href="/admin/classic">经典版</a></div>
+</aside>
+<main>
+  <div class="top"><h1 id="title">概览</h1><span class="pill" id="pillCore">-</span><span class="pill" id="pillMode">-</span><div class="spacer"></div><div class="flex" id="topActions"></div></div>
+  <div id="view"><div class="empty">加载中…</div></div>
+</main>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:''};
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
+function api(path,method,body){var o={credentials:'same-origin'};if(method){o.method=method}if(body!==undefined){o.headers={'Content-Type':'application/json'};o.body=JSON.stringify(body)}
+ return fetch(path,o).then(function(r){return r.text().then(function(t){var d=null;try{d=JSON.parse(t)}catch(e){d=null}
+  if(!r.ok){var msg=(d&&d.error)||('HTTP '+r.status);throw new Error(msg)}
+  return d===null?t:d})})}
+function fb(n){n=Number(n||0);if(n<1024)return n+' B';var u=['KB','MB','GB','TB'],i=-1;do{n/=1024;i++}while(n>=1024&&i<3);return n.toFixed(n>=100?0:(n>=10?1:2))+' '+u[i]}
+function fdur(s){s=Number(s||0);var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);if(d>0)return d+'天'+h+'小时';if(h>0)return h+'小时'+m+'分';return m+'分钟'}
+function fago(ts){if(!ts)return '从没测过';if(typeof ts==='string'){var d=new Date(String(ts).replace(' ','T'));if(isNaN(d.getTime()))return ts;ts=d.getTime()}
+ var s=Math.floor((Date.now()-ts)/1000);if(s<60)return '刚刚';if(s<3600)return Math.floor(s/60)+'分钟前';if(s<86400)return Math.floor(s/3600)+'小时前';return Math.floor(s/86400)+'天前'}
+function eff(n){var r=Number(n.real||0),t=Number(n.tcp||0);if(r>0)return r;if(t>0)return t;return 0}
+function dcls(ms){if(!ms)return '';if(ms<=150)return 'g';if(ms<=400)return 'y';return 'r'}
+function dotCls(ms,usable){if(ms)return dcls(ms);if(usable===false)return 'r';return ''}
+
+/* ---------------- 导航 ---------------- */
+function setPage(p){S.page=p;document.querySelectorAll('.nav').forEach(function(b){b.className='nav'+(b.dataset.page===p?' on':'')});render()}
+function setTab(k,v){S.tab[k]=v;render()}
+document.addEventListener('click',function(e){
+ var n=e.target.closest('.nav');if(n){setPage(n.dataset.page);return}
+ var t=e.target.closest('[data-tab]');if(t){setTab(t.dataset.tk,t.dataset.tab);return}
+ var a=e.target.closest('[data-act]');if(a){act(a.dataset.act,a.dataset, a);return}
+});
+document.addEventListener('change',function(e){
+ var el=e.target;
+ if(el.dataset && el.dataset.sel==='global'){selectNode(el.value)}
+});
+
+/* ---------------- 加载 ---------------- */
+function refresh(){
+ return Promise.all([api('/api/status'),api('/api/nodes'),api('/api/subs').catch(function(){return {}})]).then(function(r){
+  S.status=r[0]||{};S.nodes=(r[1]&&r[1].nodes)||[];S.groups=(r[1]&&r[1].groups)||S.status.groups||[];S.subs=r[2]||{};
+  $('pillCore').innerHTML='内核 <b>'+esc(S.status.core||'-')+'</b>'+(S.status.running?' 运行中':' 已停止');
+  $('pillMode').innerHTML='模式 <b>'+esc(S.status.mode_label||S.status.mode||'-')+'</b>';
+  $('livever').textContent='v'+(S.status.version||'dev');
+  $('livedot').className='dotlive'+(S.status.running?'':' off');
+  render();
+ }).catch(function(e){$('view').innerHTML='<div class="empty">加载失败：'+esc(e.message)+'</div>'})
+}
+function render(){
+ var v=$('view');
+ if(S.page==='overview'){renderOverview();return}
+ if(S.page==='proxy'){renderProxy();return}
+ if(S.page==='conn'){renderConn();return}
+ renderSetting();
+}
+function loadSubGroups(){return api('/api/groups').then(function(d){S.subGroups=(d&&d.groups)||[]})}
+
+/* ---------------- 概览 ---------------- */
+function renderOverview(){
+ $('title').textContent='概览';
+ $('topActions').innerHTML='<button data-act="probe">网络探测</button><button data-act="restart">重启内核</button>';
+ var v=$('view');
+ api('/api/overview').then(function(ov){S.overview=ov||{};paintOverview()}).catch(function(e){v.innerHTML='<div class="empty">'+esc(e.message)+'</div>'});
+ loadSubGroups().then(paintOverview).catch(function(){});
+ api('/api/probes').then(function(d){S.probes=(d&&d.items)||[];if(S.page==='overview')paintOverview()}).catch(function(){});
+ api('/api/conns').then(function(d){S.conns=(d&&d.conns)||[];if(S.page==='overview')paintOverview()}).catch(function(){});
+ paintOverview();
+}
+function paintOverview(){
+ if(S.page!=='overview')return;
+ var v=$('view'),ov=S.overview||{},cpu=ov.cpu||{},mem=ov.mem||{},tr=ov.traffic||{},cn=ov.conn||{};
+ var pct=Math.round(cpu.pct||0);
+ var memTotal=mem.total||0,memUsed=mem.used||0,memFree=mem.free||0,coreMem=mem.core||0;
+ var h=ov.uptime||0;
+ var html='<div class="grid g2">';
+ html+='<div class="card"><h3>硬件负载<span class="r">'+(ov.running?'':'内核未运行')+'</span></h3>'
+  +'<div class="flex" style="justify-content:space-between"><div><div class="num" style="color:'+(pct>85?'var(--r)':(pct>60?'var(--y)':'var(--g)'))+'">'+pct+'<small>%</small></div><div class="mini">CPU 总负载 · '+(cpu.cores||1)+' 核</div></div>'
+  +'<div style="text-align:right"><div class="num">'+fb(memFree)+'</div><div class="mini">空闲内存 / 共 '+fb(memTotal)+'</div></div></div>'
+  +'<div class="bar" style="margin-top:12px"><i style="width:'+Math.min(100,pct)+'%"></i></div>'
+  +'<div class="hr"></div>'
+  +'<div class="kv"><span>已用内存</span><b>'+fb(memUsed)+'</b></div><div class="bar"><i class="y" style="width:'+(memTotal?memUsed/memTotal*100:0)+'%"></i></div>'
+  +'<div class="kv" style="margin-top:8px"><span>面板内核占用</span><b>'+fb(coreMem)+'</b></div><div class="bar"><i class="b" style="width:'+(memTotal?coreMem/memTotal*100:0)+'%"></i></div>'
+  +'<div class="kv" style="margin-top:8px"><span>运行时长</span><b>'+fdur(h)+'</b></div>'
+  +'</div>';
+ var pb='';
+ (S.probes.length?S.probes:[{name:'百度',ms:-1},{name:'Google',ms:-1},{name:'OpenAI',ms:-1},{name:'Telegram',ms:-1}]).forEach(function(p){
+  var ms=p.ms;var col=ms<0?'var(--mut)':(ms<=200?'var(--g)':(ms<=500?'var(--y)':'var(--r)'));
+  var bars='';var level=ms<0?0:(ms<=100?4:(ms<=200?3:(ms<=400?2:1)));
+  for(var i=0;i<4;i++){bars+='<i style="display:inline-block;width:5px;height:'+(6+i*4)+'px;margin-right:2px;background:'+(i<level?col:'#2b3949')+';border-radius:2px"></i>'}
+  pb+='<div class="row" style="margin-bottom:8px"><div><div class="name">'+esc(p.name)+'</div><div class="mini">'+bars+'</div></div><div class="right"><span class="num" style="font-size:18px;color:'+col+'">'+(ms<0?'—':ms)+'<small>ms</small></span></div></div>';
+ });
+ html+='<div class="card"><h3>网络状态<span class="r"><button class="sm" data-act="probe">重新探测</button></span></h3>'+pb+'</div></div>';
+ html+='<div class="grid g4" style="margin-top:12px">'
+  +'<div class="card"><div class="mini">连接数</div><div class="num">'+(cn.now||0)+'</div></div>'
+  +'<div class="card"><div class="mini">进站速率</div><div class="num" style="color:var(--g)">'+fb(tr.rate_dn)+'<small>/s</small></div></div>'
+  +'<div class="card"><div class="mini">出站速率</div><div class="num" style="color:var(--blue)">'+fb(tr.rate_up)+'<small>/s</small></div></div>'
+  +'<div class="card"><div class="mini">今日流量</div><div class="num">'+fb(((ov.today||{}).dn||0)+((ov.today||{}).up||0))+'</div></div>'
+  +'</div>';
+ html+='<div class="grid g2" style="margin-top:12px"><div class="card"><h3>24 小时流量<span class="r"><span class="mini-dot" style="background:var(--g)"></span>进站 <span class="mini-dot" style="background:var(--blue);margin-left:8px"></span>出站</span></h3>'+lineChart(ov.series||[])+'</div>';
+ html+='<div class="card"><h3>近 30 天<span class="r">累计 '+fb(tr.dn)+' 进 / '+fb(tr.up)+' 出</span></h3>'+barChart(ov.days||[])+'</div></div>';
+ // 终端设备
+ var dev={};
+ (S.conns||[]).forEach(function(c){var k=c.source||'未知';if(!dev[k])dev[k]={ip:k,n:0,up:0,dn:0};dev[k].n++;dev[k].up+=c.up||0;dev[k].dn+=c.down||0});
+ var dl=Object.keys(dev).map(function(k){return dev[k]}).sort(function(a,b){return b.dn-a.dn});
+ var rows='';
+ if(!dl.length){rows='<tr><td colspan="3" class="mini">暂无活动连接</td></tr>'}
+ dl.forEach(function(d){rows+='<tr><td class="mono">'+esc(d.ip)+'</td><td class="r">'+d.n+' 条</td><td class="r">'+fb(d.dn)+' / '+fb(d.up)+'</td></tr>'});
+ html+='<div class="grid g2" style="margin-top:12px"><div class="card"><h3>终端设备<span class="r">'+dl.length+' 台</span></h3><table><thead><tr><th>地址</th><th class="r">连接</th><th class="r">进/出</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ var sr='';
+ (S.subGroups||[]).slice(0,8).forEach(function(g){sr+='<tr><td>'+esc(g.name)+'<span class="mini"> ('+g.ok+'/'+g.total+')</span></td><td class="r">'+(g.avg_ms?g.avg_ms+'ms':'—')+'</td><td class="r"><span class="badge '+(g.score>=65?'g':(g.score>=40?'y':'r'))+'">'+g.score+' 分</span></td></tr>'});
+ if(!sr)sr='<tr><td colspan="3" class="mini">还没有订阅</td></tr>';
+ html+='<div class="card"><h3>订阅评分<span class="r">'+((S.subGroups||[]).length)+' 个</span></h3><table><thead><tr><th>订阅</th><th class="r">平均延迟</th><th class="r">评分</th></tr></thead><tbody>'+sr+'</tbody></table></div></div>';
+ v.innerHTML=html;
+}
+function lineChart(series){
+ if(!series.length)return '<div class="empty">还没有采样数据，面板每分钟记一次，等一两分钟就有曲线了</div>';
+ var W=640,H=150,pad=4;
+ var max=1;var arr=[];
+ for(var i=1;i<series.length;i++){var d=Math.max(0,series[i].dn-series[i-1].dn);arr.push(d);if(d>max)max=d}
+ var path='';var path2='';
+ arr.forEach(function(v,i){var x=pad+(W-2*pad)*(arr.length<2?0:i/(arr.length-1));var y=H-pad-(H-2*pad)*(v/max);
+  path+=(i?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)+' '});
+ var area=path+'L'+(W-pad)+' '+(H-pad)+' L'+pad+' '+(H-pad)+' Z';
+ return '<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:150px" preserveAspectRatio="none">'
+  +'<defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34d18c" stop-opacity=".45"/><stop offset="1" stop-color="#34d18c" stop-opacity="0"/></linearGradient></defs>'
+  +'<path d="'+area+'" fill="url(#lg)"/><path d="'+path+'" fill="none" stroke="#34d18c" stroke-width="1.6"/>'
+  +'</svg><div class="mini" style="text-align:right">每分钟进站峰值 '+fb(max)+'</div>';
+}
+function barChart(days){
+ if(!days.length)return '<div class="empty">暂无数据</div>';
+ var max=1;days.forEach(function(d){var t=(d.up||0)+(d.dn||0);if(t>max)max=t});
+ var html='<div style="display:flex;align-items:flex-end;gap:3px;height:130px">';
+ days.forEach(function(d){var t=(d.up||0)+(d.dn||0);var hh=Math.max(2,t/max*120);
+  html+='<div title="'+d.date+' '+fb(t)+'" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%"><div style="height:'+hh+'px;background:#2f8f6b;border-radius:3px 3px 0 0"></div></div>'});
+ html+='</div><div class="flex" style="justify-content:space-between;margin-top:6px"><span class="mini">'+esc(days[0].date.slice(5))+'</span><span class="mini">今天</span></div>';
+ return html;
+}
+
+/* ---------------- 代理 ---------------- */
+function routeOptions(cur){
+ var opts=[['follow','跟随当前策略'],['direct','直连'],['auto','自动优选'],['balance','负载均衡']];
+ var h='';
+ var isSpecial=function(v){return ['follow','direct','auto','balance'].indexOf(v)>=0};
+ if(cur&&!isSpecial(cur)){h+='<option value="'+esc(cur)+'" selected>'+esc(cur)+'</option>'}
+ opts.forEach(function(o){h+='<option value="'+o[0]+'"'+(cur===o[0]?' selected':'')+'>'+o[1]+'</option>'});
+ var bySrc={};(S.nodes||[]).forEach(function(n){var s=n.source||'未分组';(bySrc[s]=bySrc[s]||[]).push(n)});
+ Object.keys(bySrc).forEach(function(s){
+  h+='<optgroup label="'+esc(s)+'">';
+  bySrc[s].sort(function(a,b){return (eff(a)||1e9)-(eff(b)||1e9)}).slice(0,200).forEach(function(n){
+   h+='<option value="'+esc(n.tag)+'"'+(cur===n.tag?' selected':'')+'>'+esc(n.tag)+(eff(n)?' · '+eff(n)+'ms':'')+'</option>'});
+  h+='</optgroup>';
+ });
+ return h;
+}
+function outLabel(v){
+ var m={follow:'跟随当前策略',direct:'直连',auto:'自动优选',balance:'负载均衡'};
+ return m[v]||v||'—';
+}
+function groupIcon(n){
+ var k={'YouTube':'▶','Telegram':'✈','Netflix':'🎬','Disney+':'🏰','OpenAI / ChatGPT':'🤖','Google':'🔍','GitHub':'🐙'};
+ return k[n]||'◆';
+}
+function globalOptions(cur){
+ var h='';
+ var isSpecial=function(v){return ['follow','direct','auto','balance'].indexOf(v)>=0};
+ if(cur&&!isSpecial(cur)){h+='<option value="'+esc(cur)+'" selected>'+esc(cur)+'</option>'}
+ h+='<option value="auto"'+(cur==='auto'?' selected':'')+'>自动优选</option>';
+ h+='<option value="balance"'+(cur==='balance'?' selected':'')+'>负载均衡</option>';
+ var bySrc={};(S.nodes||[]).forEach(function(n){var s=n.source||'未分组';(bySrc[s]=bySrc[s]||[]).push(n)});
+ Object.keys(bySrc).forEach(function(s){
+  h+='<optgroup label="'+esc(s)+'">';
+  bySrc[s].sort(function(a,b){return (eff(a)||1e9)-(eff(b)||1e9)}).slice(0,200).forEach(function(n){
+   h+='<option value="'+esc(n.tag)+'"'+(cur===n.tag?' selected':'')+'>'+esc(n.tag)+(eff(n)?' · '+eff(n)+'ms':'')+'</option>'});
+  h+='</optgroup>';
+ });
+ return h;
+}
+function dotsFor(list,max){
+ max=max||260;var h='<div class="dots">';
+ list.slice(0,max).forEach(function(n){var ms=eff(n);h+='<i class="dot '+dotCls(ms,n.usable)+'" title="'+esc(n.tag)+' '+(ms?ms+'ms':'未测')+'"></i>'});
+ if(!list.length)h+='<span class="mini">没有节点</span>';
+ h+='</div>';return h;
+}
+function renderProxy(){
+ $('title').textContent='代理';
+ $('topActions').innerHTML='<button data-act="tcp">测速</button><button data-act="real">真连接测速</button><button data-act="restart">重启内核</button>';
+ var tab=S.tab.proxy;
+ var html='<div class="tabs"><button class="tab'+(tab==='policy'?' on':'')+'" data-tk="proxy" data-tab="policy">策略 ('+((S.groups||[]).length)+')</button>'
+  +'<button class="tab'+(tab==='node'?' on':'')+'" data-tk="proxy" data-tab="node">节点 ('+(S.nodes.length)+')</button>'
+  +'<button class="tab'+(tab==='sub'?' on':'')+'" data-tk="proxy" data-tab="sub">订阅 ('+((S.subGroups||[]).length)+')</button></div>';
+ if(tab==='policy'){
+  var cur=S.status.selected||'auto';
+  html+='<div class="card" style="margin-bottom:12px"><h3>当前策略<span class="r">负载均衡池 '+((S.status.balance_pool)||0)+' 个节点</span></h3>'
+   +'<div class="flex"><select data-sel="global" style="min-width:260px">'+globalOptions(cur)+'</select>'
+   +'<span class="mini">'+(S.status.core==='sing-box'?'sing-box 没有 load-balance 出站，“负载均衡”会按自动优选走；要真轮询请切 mihomo 内核':'mihomo 的负载均衡按 round-robin 在优选池里轮询')+'</span></div></div>';
+  html+='<div class="grid g2">';
+  (S.groups||[]).forEach(function(g){
+   var outName=g.out||'auto';
+   html+='<div class="card"><h3><span style="opacity:.9">'+groupIcon(g.name)+'</span>'+esc(g.name)+'<span class="r"><span class="badge">'+(g.domains||0)+' 域名 / '+(g.cidrs||0)+' 网段</span></span></h3>'
+    +'<div class="flex"><select data-group="'+esc(g.name)+'" onchange="setGroupRoute(this)" style="flex:1;min-width:0">'+routeOptions(g.route||'follow')+'</select></div>'
+    +'<div class="kv" style="margin-top:8px"><span>当前出口</span><b>'+esc(outLabel(outName))+'</b></div>'
+    +dotsFor(sorted().slice(0,24),24)+'</div>';
+  });
+  if(!(S.groups||[]).length)html+='<div class="card"><div class="empty">没有分流类别</div></div>';
+  html+='</div>';
+ } else if(tab==='node'){
+  var pool=(S.nodes||[]).filter(function(n){return n.pool});
+  html+='<div class="card" style="margin-bottom:12px"><h3>自动优选<span class="r">可用 '+S.nodes.filter(function(n){return eff(n)}).length+'/'+S.nodes.length+'</span></h3>'+dotsFor(sorted(),400)+'</div>';
+  html+='<div class="card"><h3>手动选择 / 负载均衡池<span class="r">池子 '+pool.length+' 个</span></h3>'+dotsFor(pool.length?pool:sorted().slice(0,20),80)+'</div>';
+  html+='<div class="card" style="margin-top:12px"><h3>节点明细<span class="r">按延迟排序</span></h3><table><thead><tr><th>节点</th><th>类型</th><th class="r">TCP</th><th class="r">真连</th><th class="r">测速时间</th></tr></thead><tbody>';
+  sorted().slice(0,300).forEach(function(n){html+='<tr><td>'+esc(n.tag)+(n.pool?' <span class="badge g">池</span>':'')+(n.usable===false?' <span class="badge r">当前内核不支持</span>':'')+'</td><td class="mini">'+esc(n.type)+'</td><td class="r">'+(n.tcp?n.tcp+'ms':'—')+'</td><td class="r">'+(n.real?n.real+'ms':'—')+'</td><td class="r mini">'+fago(n.lat_at)+'</td></tr>'});
+  html+='</tbody></table></div>';
+ } else {
+  loadSubGroups();
+  (S.subGroups||[]).forEach(function(g){
+   var list=(S.nodes||[]).filter(function(n){return (n.source||'未分组')===g.name});
+   var src=(S.subs&&S.subs.sources||[]).filter(function(x){return x.name===g.name})[0]||{};
+   html+='<div class="card" style="margin-bottom:10px"><h3>'+esc(g.name)+'<span class="r"><span class="badge">'+g.ok+'/'+g.total+' 可用</span><span class="badge '+(g.score>=65?'g':(g.score>=40?'y':'r'))+'">'+g.score+' 分</span></span></h3>'
+    +'<div class="mini">平均延迟 '+(g.avg_ms?g.avg_ms+'ms':'—')+' · 更新于 '+esc(src.updated||'—')+' · '+(src.disabled?'已停用':'已启用')+'</div>'+dotsFor(list,400)+'</div>';
+  });
+  if(!(S.subGroups||[]).length)html+='<div class="card"><div class="empty">还没有订阅，去「设置 → 订阅」加一条</div></div>';
+ }
+ $('view').innerHTML=html;
+}
+function sorted(){return (S.nodes||[]).slice().sort(function(a,b){return (eff(a)||1e9)-(eff(b)||1e9)})}
+function setGroupRoute(el){api('/api/traffic','POST',{group:el.dataset.group,out:el.value}).then(function(){toast('已切换 '+el.dataset.group);refresh()}).catch(function(e){toast('失败：'+e.message)})}
+function selectNode(tag){api('/api/nodes/select','POST',{tag:tag}).then(function(d){toast('已切到 '+tag+(d&&d.warn?'（'+d.warn+'）':''));refresh()}).catch(function(e){toast('失败：'+e.message)})}
+
+/* ---------------- 连接 ---------------- */
+function renderConn(){
+ $('title').textContent='连接';
+ var tab=S.tab.conn;
+ $('topActions').innerHTML='<button data-act="connrefresh">刷新</button>';
+ var html='<div class="tabs"><button class="tab'+(tab==='conn'?' on':'')+'" data-tk="conn" data-tab="conn">连接</button>'
+  +'<button class="tab'+(tab==='route'?' on':'')+'" data-tk="conn" data-tab="route">路由</button>'
+  +'<button class="tab'+(tab==='log'?' on':'')+'" data-tk="conn" data-tab="log">日志</button></div>';
+ if(tab==='conn'){
+  html+='<div class="flex" style="margin-bottom:8px"><input type="text" placeholder="过滤域名 / IP" value="'+esc(S.filter)+'" oninput="S.filter=this.value;paintConns()" style="flex:1;min-width:160px">'
+   +'<select onchange="S.connGroup=this.value;paintConns()"><option value="none"'+(S.connGroup==='none'?' selected':'')+'>不分组</option><option value="src"'+(S.connGroup==='src'?' selected':'')+'>按终端</option><option value="dst"'+(S.connGroup==='dst'?' selected':'')+'>按目标</option></select></div><div id="connbox"></div>';
+  $('view').innerHTML=html;paintConns();
+  api('/api/conns').then(function(d){S.conns=(d&&d.conns)||[];paintConns()}).catch(function(e){$('connbox').innerHTML='<div class="empty">'+esc(e.message)+'</div>'});
+  if(S.timer)clearInterval(S.timer);
+  S.timer=setInterval(function(){if(S.page==='conn'&&S.tab.conn==='conn'){api('/api/conns').then(function(d){S.conns=(d&&d.conns)||[];paintConns()}).catch(function(){})}},4000);
+  return;
+ }
+ if(S.timer){clearInterval(S.timer);S.timer=null}
+ if(tab==='route'){
+  html+='<div class="card"><h3>路由规则<span class="r">来自当前内核生成的配置</span></h3><div id="routebox"><div class="empty">读取中…</div></div></div>';
+  $('view').innerHTML=html;
+  api('/api/config').then(function(txt){paintRules(txt)}).catch(function(e){$('routebox').innerHTML='<div class="empty">'+esc(e.message)+'</div>'});
+  return;
+ }
+ html+='<div class="card"><h3>内核日志<span class="r"><button class="sm" data-act="logrefresh">刷新</button></span></h3><pre id="logbox">读取中…</pre></div>';
+ $('view').innerHTML=html;
+ api('/api/logs?lines=300').then(function(d){$('logbox').textContent=(d&&d.log)||'(空)'}).catch(function(e){$('logbox').textContent=e.message});
+}
+function paintConns(){
+ var box=$('connbox');if(!box)return;
+ var list=(S.conns||[]).slice();
+ var f=(S.filter||'').toLowerCase();
+ if(f)list=list.filter(function(c){return (c.host||'').toLowerCase().indexOf(f)>=0||(c.ip||'').indexOf(f)>=0||(c.source||'').indexOf(f)>=0||(c.chain||'').toLowerCase().indexOf(f)>=0});
+ if(S.connGroup==='none'){
+  var h='<div class="card"><table><thead><tr><th>源 / 目标</th><th>策略</th><th class="r">下行 / 上行</th><th></th></tr></thead><tbody>';
+  list.slice(0,300).forEach(function(c){
+   h+='<tr><td><div class="mono">'+esc(c.source||'-')+'</div><div class="mini">'+esc((c.host||c.ip||'')+':'+(c.port||''))+' · '+esc(c.network||'')+'</div></td>'
+    +'<td><span class="badge">'+esc(c.chain||'-')+'</span><div class="mini">'+esc((c.rule||'')+(c.payload?' ('+c.payload+')':''))+'</div></td>'
+    +'<td class="r">'+fb(c.down)+' / '+fb(c.up)+'</td><td class="r"><button class="sm" data-act="closeconn" data-id="'+esc(c.id)+'">✕</button></td></tr>'});
+  if(!list.length)h+='<tr><td colspan="4" class="empty">没有连接</td></tr>';
+  h+='</tbody></table></div>';
+  box.innerHTML=h;return;
+ }
+ var g={};
+ list.forEach(function(c){var k=S.connGroup==='src'?(c.source||'未知'):(c.host||c.ip||'未知');if(!g[k])g[k]={k:k,n:0,dn:0,up:0,items:[]};g[k].n++;g[k].dn+=c.down||0;g[k].up+=c.up||0;g[k].items.push(c)});
+ var arr=Object.keys(g).map(function(k){return g[k]}).sort(function(a,b){return b.dn-a.dn});
+ var h2='<div class="card"><table><thead><tr><th>'+(S.connGroup==='src'?'终端':'目标')+'</th><th class="r">连接</th><th class="r">下行 / 上行</th></tr></thead><tbody>';
+ arr.slice(0,200).forEach(function(x){h2+='<tr><td class="mono">'+esc(x.k)+'</td><td class="r">'+x.n+'</td><td class="r">'+fb(x.dn)+' / '+fb(x.up)+'</td></tr>'});
+ if(!arr.length)h2+='<tr><td colspan="3" class="empty">没有连接</td></tr>';
+ h2+='</tbody></table></div>';
+ box.innerHTML=h2;
+}
+function paintRules(txt){
+ var box=$('routebox');if(!box)return;
+ var rows=[];
+ try{var cfg=JSON.parse(txt);var rules=((cfg.route||{}).rules)||[];
+  rules.forEach(function(r,i){var parts=[];Object.keys(r).forEach(function(k){if(k==='outbound'||k==='action')return;var v=r[k];if(Array.isArray(v))parts.push(k+'='+v.slice(0,3).join(','));else parts.push(k+'='+v)});
+   rows.push([i+1,parts.join(' '),r.outbound?('→ '+r.outbound):(r.action?('→ '+r.action):'')])});
+ }catch(e){
+  txt.split('\n').forEach(function(line){var m=line.match(/^\s*-\s+(.*)$/);if(m&&(m[1].indexOf('DOMAIN')>=0||m[1].indexOf('IP-CIDR')>=0||m[1].indexOf('GEOIP')>=0||m[1].indexOf('RULE-SET')>=0)){var p=m[1].split(',');rows.push([rows.length+1,p.slice(0,-1).join(','),'→ '+p[p.length-1]])}});
+ }
+ if(!rows.length){box.innerHTML='<div class="empty">配置里没有可展示的规则</div>';return}
+ var h='<table><thead><tr><th style="width:44px">#</th><th>条件</th><th class="r">出站</th></tr></thead><tbody>';
+ rows.slice(0,250).forEach(function(r){h+='<tr><td class="mini">'+r[0]+'</td><td class="mono">'+esc(r[1])+'</td><td class="r mini">'+esc(r[2])+'</td></tr>'});
+ h+='</tbody></table>';
+ box.innerHTML=h;
+}
+
+/* ---------------- 设置 ---------------- */
+function renderSetting(){
+ $('title').textContent='设置';
+ $('topActions').innerHTML='';
+ var tab=S.tab.set;
+ function T(k,label){return '<button class="tab'+(tab===k?' on':'')+'" data-tk="set" data-tab="'+k+'">'+label+'</button>'}
+ var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('dns','DNS')+T('panel','前端面板')+T('core','后端与更新')+'</div>';
+ if(tab==='sub'){
+  S.subs=S.subs||{};
+  html+='<div class="card" style="margin-bottom:12px"><h3>新增订阅<span class="r">支持 Clash YAML / sing-box JSON / 通用 base64</span></h3>'
+   +'<div class="flex"><input id="suburl" type="text" placeholder="订阅链接" style="flex:1;min-width:200px"><input id="subname" type="text" placeholder="名称（可空）" style="width:130px"><button class="pri" data-act="addsub">添加并合并</button></div>'
+   +'<div class="hr"></div><div class="mini">订阅分享：'+(S.subs.path?('<a href="'+esc(S.subs.path)+'" target="_blank">'+esc('http://'+(location.host)+esc(S.subs.path))+'</a>'):'未生成')+' · 节点 '+((S.subs.nodes)||0)+' 个 · 更新于 '+esc(S.subs.updated||'—')+'</div></div>';
+  var srcs=(S.subs.sources)||[];
+  if(!srcs.length){html+='<div class="card"><div class="empty">还没有订阅源</div></div>'}
+  srcs.forEach(function(s){
+   html+='<div class="row"><div><div class="name">'+esc(s.name)+' <span class="badge">'+(s.count||0)+' 节点</span>'+(s.disabled?' <span class="badge y">已停用</span>':'')+'</div><div class="sub mono">'+esc(s.url)+'</div><div class="mini">更新于 '+esc(s.updated||'—')+'</div></div>'
+    +'<div class="right"><button class="sm" data-act="toggleSub" data-id="'+esc(s.id)+'">'+(s.disabled?'启用':'停用')+'</button><button class="sm" data-act="delSub" data-id="'+esc(s.id)+'">删除</button></div></div>';
+  });
+  html+='<div class="flex" style="margin-top:10px"><button class="pri" data-act="merge">合并全部并下发</button></div>';
+ } else if(tab==='out'){
+  var cur=S.status.selected||'auto';
+  html+='<div class="card"><h3>默认出口</h3><div class="flex"><select data-sel="global" style="min-width:280px">'+globalOptions(cur)+'</select></div>'
+   +'<div class="hr"></div><div class="kv"><span>内核</span><b>'+esc(S.status.core)+' '+esc(S.status.core_version||'')+'</b></div>'
+   +'<div class="kv"><span>负载均衡池</span><b>'+((S.status.balance_pool)||0)+' 个节点</b></div>'
+   +'<div class="kv"><span>运行模式</span><b>'+esc(S.status.mode_label||'')+'</b></div>'
+   +'<div class="flex" style="margin-top:10px"><select onchange="setMode(this.value)">'+['rule','global','direct'].map(function(m){return '<option value="'+m+'"'+(S.status.mode===m?' selected':'')+'>'+({rule:'规则分流',global:'全局代理',direct:'全局直连'})[m]+'</option>'}).join('')+'</select>'
+   +'<button data-act="restart">应用并重启</button></div></div>';
+ } else if(tab==='route'){
+  html+='<div class="card"><h3>目标分流<span class="r">每类流量单独指定出口</span></h3><table><thead><tr><th>类别</th><th>规则</th><th class="r">出口</th></tr></thead><tbody>';
+  (S.groups||[]).forEach(function(g){
+   html+='<tr><td><b>'+esc(g.name)+'</b></td><td class="mini">'+esc((g.domains||0)+' 条规则')+'</td>'
+    +'<td class="r"><select data-group="'+esc(g.name)+'" onchange="setGroupRoute(this)">'+routeOptions(g.route||'follow')+'</select></td></tr>'});
+  if(!(S.groups||[]).length)html+='<tr><td colspan="3" class="empty">没有分流类别</td></tr>';
+  html+='</tbody></table></div>';
+ } else if(tab==='dev'){
+  loadSettings();
+  var l=(S.settings&&S.settings.lists)||{};
+  html+='<div class="card"><h3>终端 / 名单分流</h3>'
+   +'<div class="sect">强制直连的 IP / 网段（每行一个，不经过代理）</div><textarea id="dcidr" rows="4" style="width:100%">'+esc((l.direct_cidrs||[]).join('\n'))+'</textarea>'
+   +'<div class="sect">强制走代理的 IP / 网段</div><textarea id="pcidr" rows="3" style="width:100%">'+esc((l.proxy_cidrs||[]).join('\n'))+'</textarea>'
+   +'<div class="sect">强制直连的域名</div><textarea id="ddom" rows="3" style="width:100%">'+esc((l.direct_domains||[]).join('\n'))+'</textarea>'
+   +'<div class="sect">强制走代理的域名</div><textarea id="pdom" rows="3" style="width:100%">'+esc((l.proxy_domains||[]).join('\n'))+'</textarea>'
+   +'<div class="flex" style="margin-top:10px"><button class="pri" data-act="saveLists">保存并重启</button></div></div>';
+ } else if(tab==='dns'){
+  loadSettings();
+  var d=(S.settings&&S.settings.dns)||{};
+  html+='<div class="card"><h3>DNS 上游</h3><div class="sect">直连 DNS</div><input id="dnsd" type="text" value="'+esc(d.direct||'223.5.5.5')+'" style="width:100%">'
+   +'<div class="sect">代理 DNS</div><input id="dnsp" type="text" value="'+esc(d.proxy||'1.1.1.1:53')+'" style="width:100%">'
+   +'<div class="flex" style="margin-top:10px"><button class="pri" data-act="saveDNS">保存并重启</button></div>'
+   +'<div class="hr"></div><div class="mini">TUN 地址 '+esc(((S.settings&&S.settings.tun)||{}).address||'-')+' · 栈 '+esc(((S.settings&&S.settings.tun)||{}).stack||'-')+' · MTU '+esc(((S.settings&&S.settings.tun)||{}).mtu||'-')+'</div></div>';
+ } else if(tab==='panel'){
+  loadSettings();
+  html+='<div class="card"><h3>面板</h3><div class="sect">面板名称</div><div class="flex"><input id="pname" type="text" value="'+esc((S.settings&&S.settings.panel_name)||'')+'" style="flex:1"><button data-act="saveName">保存</button></div>'
+   +'<div class="sect">面板端口</div><div class="flex"><input id="pport" type="number" value="'+esc((S.settings&&S.settings.panel_port)||'')+'" style="width:120px"><button data-act="savePort">保存</button><span class="mini">改端口后面板服务会重启，需要重新访问新端口</span></div>'
+   +'<div class="sect">登录密码</div><div class="flex"><input id="pwd" type="password" placeholder="新密码（至少 8 位）" style="flex:1"><button data-act="savePwd">修改</button></div>'
+   +'<div class="hr"></div><div class="mini">旧版单页面板仍在 <a href="/admin/classic">/admin/classic</a>；zashboard 在 <a href="/" target="_blank">/</a></div></div>';
+ } else {
+  html+='<div class="card" style="margin-bottom:12px"><h3>内核</h3><div class="flex">'
+   +((S.status.cores)||[]).map(function(c){return '<button class="'+(S.status.core===c.name?'pri':'')+'" '+(c.installed?'':'disabled')+' data-act="core" data-core="'+esc(c.name)+'">'+esc(c.name)+(c.installed?'':'（未安装）')+'</button>'}).join('')
+   +'</div><div class="flex" style="margin-top:10px"><button data-act="start">启动</button><button data-act="stop">停止</button><button data-act="restart">重启</button></div>'
+   +'<div class="mini" style="margin-top:8px">sing-box '+esc((S.status.core==='sing-box'?S.status.core_version:''))+' · naive 支持 sing-box='+(S.status.naive_singbox?'是':'否')+' / mihomo='+(S.status.naive_mihomo?'是':'否')+'</div></div>';
+  html+='<div class="card"><h3>更新通道<span class="r"><button class="sm" data-act="updcheck">检查更新</button></span></h3><div id="updbox" class="mini">点“检查更新”查最新版本</div>'
+   +'<div class="flex" style="margin-top:10px"><button data-act="updpanel">更新面板</button><button data-act="updcore">更新内核</button><button data-act="updall" class="pri">一键全部更新</button></div>'
+   +'<div class="hr"></div><div class="mini">当前面板 v'+esc(S.status.version||'')+' · 数据目录 '+esc(S.status.root||'')+'</div></div>';
+ }
+ $('view').innerHTML=html;
+}
+function loadSettings(){api('/api/settings').then(function(d){S.settings=d||{};if(S.page==='setting'){var t=S.tab.set;if(t==='dev'||t==='dns'||t==='panel'){/* 已渲染的输入框不回填，避免打断输入 */}}}).catch(function(){})}
+function setMode(m){api('/api/settings','PUT',{mode:m}).then(function(){toast('模式已切换');refresh()}).catch(function(e){toast(e.message)})}
+
+/* ---------------- 动作 ---------------- */
+function act(name,d,el){
+ var p;
+ if(name==='restart'){toast('重启内核…');api('/api/core/restart','POST',{}).then(function(){toast('已重启');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='start'){api('/api/core/start','POST',{}).then(function(){toast('已启动');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='stop'){api('/api/core/stop','POST',{}).then(function(){toast('已停止');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='probe'){toast('探测中…');api('/api/probes').then(function(x){S.probes=x.items||[];paintOverview();toast('探测完成')}).catch(function(e){toast(e.message)});return}
+ if(name==='tcp'||name==='real'){toast('测速中…');api('/api/latency','POST',{mode:name,tags:[]}).then(function(){toast('测速完成');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='connrefresh'||name==='logrefresh'){renderConn();return}
+ if(name==='closeconn'){api('/api/conns?id='+encodeURIComponent(d.id),'DELETE').then(function(){toast('已断开');api('/api/conns').then(function(x){S.conns=x.conns||[];paintConns()})}).catch(function(e){toast(e.message)});return}
+ if(name==='addsub'){var u=$('suburl').value.trim(),n=$('subname').value.trim();if(!u){toast('先填订阅链接');return}
+  toast('拉取订阅…');api('/api/subs','POST',{action:'add',url:u,name:n}).then(function(){return api('/api/subs','POST',{action:'merge'})}).then(function(){toast('已合并');refresh();renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='merge'){toast('合并中…');api('/api/subs','POST',{action:'merge'}).then(function(){toast('已更新节点');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='toggleSub'){api('/api/subs','POST',{action:'toggle',id:d.id}).then(function(){return api('/api/subs')}).then(function(x){S.subs=x;renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='delSub'){if(!confirm('删除这条订阅源？'))return;api('/api/subs','POST',{action:'del',id:d.id}).then(function(){return api('/api/subs')}).then(function(x){S.subs=x;renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='saveLists'){var arr=function(id){return $(id).value.split('\n').map(function(s){return s.trim()}).filter(Boolean)};
+  api('/api/settings','PUT',{lists:{direct_cidrs:arr('dcidr'),proxy_cidrs:arr('pcidr'),direct_domains:arr('ddom'),proxy_domains:arr('pdom')}}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='saveDNS'){api('/api/settings','PUT',{dns:{direct:$('dnsd').value.trim(),proxy:$('dnsp').value.trim()}}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='saveName'){api('/api/settings','PUT',{panel_name:$('pname').value.trim()}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='savePort'){api('/api/settings','PUT',{panel_port:Number($('pport').value)}).then(function(r){toast('端口已改，可能需要重启面板服务：'+(r&&r.message||''))}).catch(function(e){toast(e.message)});return}
+ if(name==='savePwd'){api('/api/password','POST',{new:$('pwd').value}).then(function(){toast('密码已修改');$('pwd').value=''}).catch(function(e){toast(e.message)});return}
+ if(name==='core'){toast('切换内核…');api('/api/settings','PUT',{core:d.core}).then(function(){return api('/api/core/restart','POST',{})}).then(function(){toast('已切换并重启');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='updcheck'){api('/api/update?force=1').then(function(d){
+   var h='面板 v'+esc(d.panel_version||'')+' → 最新 '+esc(d.latest||'未取到');
+   if(d.error)h+='<br><span style="color:var(--y)">'+esc(d.error)+'</span>';
+   h+='<br>sing-box '+esc((d.singbox||{}).installed||'?')+' → '+esc((d.singbox||{}).target||'')+' · mihomo '+esc((d.mihomo||{}).installed||'?')+' → '+esc((d.mihomo||{}).target||'');
+   h+='<br>'+(d.panel_has_update?'<span class="badge y">面板有新版</span> ':'')+(d.core_has_update?'<span class="badge y">内核有新版</span>':'内核已最新');
+   $('updbox').innerHTML=h;
+  }).catch(function(e){$('updbox').textContent=e.message});return}
+ if(name==='updpanel'||name==='updcore'||name==='updall'){
+  var body={panel:(name!=='updcore'),core:(name!=='updpanel'),force:true};
+  toast('更新中，稍等…');
+  api('/api/update','POST',body).then(function(r){var ls=(r&&r.logs)||[];var last=ls.length?String(ls[ls.length-1]):'';toast('更新完成'+(last?'：'+last:''))}).catch(function(e){toast('更新失败：'+e.message)});return}
+}
+
+/* ---------------- 启动 ---------------- */
+refresh();
+setInterval(function(){if(S.page==='overview'){api('/api/overview').then(function(d){S.overview=d;paintOverview()}).catch(function(){})}},5000);
+</script></body></html>
+`

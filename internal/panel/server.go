@@ -91,6 +91,12 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/nodes/select", sv.auth(sv.handleSelect))
 	mux.HandleFunc("/api/latency", sv.auth(sv.handleLatency))
 	mux.HandleFunc("/api/traffic", sv.auth(sv.handleTraffic))
+	mux.HandleFunc("/api/overview", sv.auth(sv.handleOverview))
+	mux.HandleFunc("/api/probes", sv.auth(sv.handleProbes))
+	mux.HandleFunc("/api/conns", sv.auth(sv.handleConns))
+	mux.HandleFunc("/api/groups", sv.auth(sv.handleGroups))
+	mux.HandleFunc("/admin/v2", sv.handleAdmin)
+	mux.HandleFunc("/admin/classic", sv.handleClassic)
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
 	mux.HandleFunc("/api/logs", sv.auth(sv.handleLogs))
 	mux.HandleFunc("/api/core/", sv.auth(sv.handleCore))
@@ -508,6 +514,13 @@ func (sv *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": msg, "skipped": res.Skipped})
 		return
 	}
+	srcName := ""
+	if target != "" {
+		srcName = subNameFromURL(target)
+		for i := range res.Nodes {
+			res.Nodes[i].Source = srcName
+		}
+	}
 	s.Nodes = res.Nodes
 	if target != "" {
 		s.SubURL = target
@@ -803,7 +816,7 @@ func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	for _, n := range s.Nodes {
 		l := lat[n.Tag]
 		item := map[string]any{
-			"tag": n.Tag, "type": n.Type, "server": n.Server,
+			"tag": n.Tag, "type": n.Type, "server": n.Server, "source": n.Source,
 			"selected": n.Tag == s.Selected,
 			"usable":   nodeUsable(kind, n),
 			"tcp":      l.TCP, "real": l.Real, "lat_at": l.At, "lat_err": l.Err,
@@ -820,7 +833,7 @@ func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"nodes": list, "selected": s.Selected, "count": len(list), "core": kind,
 		"balance_pool": len(pool),
-		"groups":       trafficGroupsJSON(),
+		"groups":       groupRouteJSON(s, kind),
 	})
 }
 
@@ -1005,6 +1018,21 @@ func (sv *Server) handleCore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
+	s := sv.settings()
+	if !s.HasPassword() {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	if c, err := r.Cookie(sessionCookie); err != nil || !s.ValidSession(c.Value) {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, renderPage(adminPageV2, sv.panelName()))
+}
+
+// handleClassic 保留原来的单页面板，新面板哪里不顺手可以退回去用。
+func (sv *Server) handleClassic(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
 	if !s.HasPassword() {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)

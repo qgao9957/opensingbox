@@ -389,6 +389,7 @@ func Merge(groups []NamedNodes) []store.Node {
 			}
 			tag = uniqueTag(tag, seenTag)
 			n.Tag = tag
+			n.Source = g.Name
 			if n.Outbound != nil {
 				n.Outbound["tag"] = tag
 			}

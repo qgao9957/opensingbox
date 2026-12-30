@@ -191,6 +191,7 @@ type Node struct {
 	Tag      string         `json:"tag"`
 	Type     string         `json:"type"`
 	Server   string         `json:"server"`
+	Source   string         `json:"source,omitempty"` // 来自哪个订阅（面板按订阅分组用）
 	Outbound map[string]any `json:"outbound"`
 }
 
