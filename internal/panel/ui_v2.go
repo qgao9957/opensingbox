@@ -106,7 +106,7 @@ pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:1
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score'};
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1};
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
@@ -505,7 +505,7 @@ function renderSetting(){
  $('topActions').innerHTML='';
  var tab=S.tab.set;
  function T(k,label){return '<button class="tab'+(tab===k?' on':'')+'" data-tk="set" data-tab="'+k+'">'+label+'</button>'}
- var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('dns','DNS')+T('panel','前端面板')+T('core','后端设置')+'</div>';
+ var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('dns','DNS')+T('panel','前端面板')+T('api','API')+T('core','后端设置')+'</div>';
  if(tab==='sub'){
   S.subs=S.subs||{};
   html+='<div class="card" style="margin-bottom:12px"><h3>新增订阅<span class="r">支持 Clash YAML / sing-box JSON / 通用 base64</span></h3>'
@@ -583,6 +583,57 @@ function renderSetting(){
     +'<div class="right"><span class="badge">'+esc(s.key||'')+'</span>'+(s.direct?'<span class="badge y">直连</span>':'')+'</div></div>';
   });
   html+='</div>';
+ } else if(tab==='api'){
+  loadV2();
+  if(!S.api||!S.audit)loadAPI();
+  var u=v2ui(), kk=(S.api&&S.api.keys)||[], gg=(S.api&&S.api.groups)||[];
+  var au=S.audit||{items:[],total:0,page:1,pages:1,types:[],groups:[]};
+  var tlab={}; (au.types||[]).forEach(function(t){tlab[t.value]=t.label});
+
+  html+='<div class="card" style="margin-bottom:12px"><h3>权限组<span class="r">'+esc((S.api&&S.api.total)||0)+' 把 Key · '+esc((S.api&&S.api.active)||0)+' 把在用</span></h3>';
+  gg.forEach(function(g){
+   html+='<div class="row"><div><div class="name">'+esc(g.label)+' <span class="badge">'+esc(g.name)+'</span> <span class="badge">'+esc(g.keys)+' 把</span></div><div class="sub">'+esc(g.desc)+'</div></div>'
+    +'<div class="right mini">'+esc((g.scopes||[]).join(' · '))+'</div></div>';
+  });
+  html+='</div>';
+
+  html+='<div class="card" style="margin-bottom:12px"><h3>API Key<span class="r"><button class="pri sm" data-act="keynew">新建 Key</button></span></h3>';
+  if(!kk.length){
+   html+='<div class="empty">暂无 API Key</div><div class="mini" style="margin-top:8px">创建后可以用 <span class="mono">X-API-Key</span> 头调用面板接口，例如 <span class="mono">curl -H "X-API-Key: obx_…" http://面板地址/api/status</span>；也可以直接拼 <span class="mono">?key=obx_…</span>。</div>';
+  } else {
+   html+='<table><thead><tr><th>名称</th><th>权限组</th><th>密钥</th><th>创建</th><th>最近使用</th><th class="r">次数</th><th class="r">状态</th><th class="r"></th></tr></thead><tbody>';
+   kk.forEach(function(k){
+    html+='<tr><td><b>'+esc(k.name)+'</b></td><td class="mini">'+esc(k.group_label)+'</td><td class="mono mini">'+esc(k.prefix)+'…</td>'
+     +'<td class="mini">'+esc(k.created)+'</td><td class="mini">'+esc(k.last_used||'—')+'</td><td class="r mini">'+esc(k.uses||0)+'</td>'
+     +'<td class="r">'+(k.expired?'<span class="badge y">已过期</span>':(k.enabled?'<span class="badge g">启用</span>':'<span class="badge y">已停用</span>'))+'</td>'
+     +'<td class="r"><button class="sm" data-act="keytoggle" data-id="'+esc(k.id)+'">'+(k.enabled?'停用':'启用')+'</button>'
+     +'<button class="sm" data-act="keydel" data-id="'+esc(k.id)+'" data-name="'+esc(k.name)+'">删除</button></td></tr>';
+   });
+   html+='</tbody></table>';
+  }
+  html+='</div>';
+
+  html+='<div class="card"><h3>操作审计<span class="r"><button class="pri sm" data-act="saveV2">保存开关</button></span></h3>'
+   +'<div class="row"><div><div class="name">持久化</div><div class="sub">关掉只留内存里最近 500 条，面板重启就清空；开着写入 data/audit.jsonl。</div></div><div class="right">'+v2swInv('audit_off',!u.audit_off)+'</div></div>'
+   +'<div class="row"><div><div class="name">拒绝遥测</div><div class="sub">不再自动联网检查版本，只保留手动「检查更新」；日志、诊断包不受影响。</div></div><div class="right">'+v2sw('deny_telemetry',u.deny_telemetry)+'</div></div>'
+   +'<div class="hr"></div>'
+   +'<div class="flex"><input id="aq" type="text" placeholder="搜索操作、对象、来源 IP" value="'+esc(S.apiQ||'')+'" style="flex:1;min-width:180px">'
+   +'<select onchange="setAudit(\'type\',this.value)"><option value="">全部事件类型</option>'
+   +(au.types||[]).map(function(t){return '<option value="'+esc(t.value)+'"'+(S.apiType===t.value?' selected':'')+'>'+esc(t.label)+'</option>'}).join('')+'</select>'
+   +'<select onchange="setAudit(\'group\',this.value)"><option value="">全部权限组</option>'
+   +(au.groups||[]).map(function(g){return '<option value="'+esc(g.name)+'"'+(S.apiGroup===g.name?' selected':'')+'>'+esc(g.label)+'</option>'}).join('')+'</select>'
+   +'<button class="sm" data-act="auditsearch">搜索</button><button class="sm" data-act="auditrefresh">刷新</button></div>'
+   +'<div class="mini" style="margin-top:8px">共 '+esc(au.total||0)+' 条 · 第 '+esc(au.page||1)+'/'+esc(au.pages||1)+' 页 · 每页 '+esc(au.size||10)+' 条 · 审计'+(au.persist?'已持久化':'只在内存')+'</div>'
+   +'<table style="margin-top:8px"><thead><tr><th>时间</th><th>来源</th><th>权限组</th><th>类型</th><th>操作</th><th>IP</th><th class="r">结果</th></tr></thead><tbody>';
+  (au.items||[]).forEach(function(e){
+   html+='<tr><td class="mini mono">'+esc(e.at)+'</td><td class="mini">'+esc(e.actor)+'</td><td class="mini">'+esc(e.group||'—')+'</td>'
+    +'<td class="mini">'+esc(tlab[e.type]||e.type)+'</td><td class="mini">'+esc(e.action+(e.target?('：'+e.target):''))+'</td>'
+    +'<td class="mini mono">'+esc(e.ip||'—')+'</td><td class="r">'+(e.result==='ok'?'<span class="badge g">成功</span>':'<span class="badge y">失败</span>')+'</td></tr>';
+  });
+  if(!(au.items||[]).length)html+='<tr><td colspan="7" class="empty">还没有审计记录</td></tr>';
+  html+='</tbody></table>'
+   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="auditpage" data-p="'+Math.max(1,(au.page||1)-1)+'">上一页</button>'
+   +'<button class="sm" data-act="auditpage" data-p="'+Math.min((au.pages||1),(au.page||1)+1)+'">下一页</button></div></div>';
  } else {
   loadV2();
   var u=v2ui(), geo=(S.v2&&S.v2.geo)||{}, cores=(S.v2&&S.v2.cores)||[], plat=(S.v2&&S.v2.uname)||'';
@@ -666,6 +717,40 @@ function opt(_k,list,cur){return (list||[]).map(function(o){return '<option valu
 function v2sel(key,list,w){var u=v2ui();return '<select data-ui="'+key+'" style="min-width:'+(w||140)+'px">'+opt(key,list,u[key])+'</select>'}
 function v2txt(key,val,ph,w){return '<input type="text" data-ui="'+key+'" value="'+esc(val==null?'':val)+'" placeholder="'+esc(ph||'')+'" style="'+(w?('width:'+w+'px'):'flex:1;min-width:180px')+'">'}
 function v2sw(key,on){return '<button class="switch'+(on?' on':'')+'" data-ui="'+key+'" data-bool="1"><i></i></button>'}
+/* 反向开关：界面上显示「开」，存下去是 false（audit_off 这种默认开的字段用） */
+function v2swInv(key,on){return '<button class="switch'+(on?' on':'')+'" data-ui="'+key+'" data-bool="1" data-inv="1"><i></i></button>'}
+/* ---------------- 设置 → API ---------------- */
+function loadAPI(){
+ var q=encodeURIComponent(S.apiQ||''),ty=encodeURIComponent(S.apiType||''),gp=encodeURIComponent(S.apiGroup||'');
+ Promise.all([
+  api('/api/v2/apikeys'),
+  api('/api/v2/audit?q='+q+'&type='+ty+'&group='+gp+'&page='+(S.apiPage||1)+'&size=10')
+ ]).then(function(r){
+  S.api=r[0];S.audit=r[1];S.apiAt=Date.now();
+  if(S.page==='setting'&&S.tab.set==='api')renderSetting();
+ }).catch(function(e){toast(e.message)});
+}
+function setAudit(k,v){
+ if(k==='q'){S.apiQ=v}else if(k==='type'){S.apiType=v}else if(k==='group'){S.apiGroup=v}else if(k==='page'){S.apiPage=Number(v||1)}
+ if(k!=='page')S.apiPage=1;
+ loadAPI();
+}
+function openKeyModal(){
+ var h='<h3>新建 API Key<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">名称</div><input id="kname" type="text" placeholder="例如 HA 自动化 / 监控脚本" style="width:100%">'
+  +'<div class="sect">权限组</div><select id="kgroup" style="width:100%">'+opt('',[['read','只读：只能读状态与节点'],['ops','运维：可启停内核、测速、断连接'],['admin','管理员：全部权限']],'read')+'</select>'
+  +'<div class="sect">有效期</div><select id="kdays" style="width:100%">'+opt('',[['0','永不过期'],['30','30 天'],['90','90 天'],['365','1 年']],'0')+'</select>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="keycreate">创建</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+ var el=$('kname');if(el)el.focus();
+}
+function showToken(t){
+ var h='<h3>密钥已创建<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="mini">只显示这一次，关掉就看不到了；丢了就删掉重建。</div>'
+  +'<div class="mono" id="tokbox" style="word-break:break-all;background:#0d1620;border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:10px;font-size:12.5px">'+esc(t)+'</div>'
+  +'<div class="flex" style="margin-top:12px"><button class="pri" data-act="keycopy">复制</button><button data-act="closemodal">我已保存</button></div>';
+ openModal(h);
+}
 function v2th(key,arr,labs,step){
  var a=arr||[];var h='';
  for(var i=0;i<labs.length;i++){
@@ -688,7 +773,7 @@ function collectV2(){
  var NUM={radius:1,bw_cycle_h:1,bw_max_mb:1,w_delay:1,w_bw:1,w_jitter:1,decay_min:1,ttl_sec:1,retention_months:1,health_min:1};
  Array.prototype.forEach.call(document.querySelectorAll('[data-ui]'),function(el){
   var key=el.getAttribute('data-ui'),v;
-  if(el.hasAttribute('data-bool')){v=el.classList.contains('on')}
+  if(el.hasAttribute('data-bool')){v=el.classList.contains('on');if(el.hasAttribute('data-inv'))v=!v}
   else if(el.type==='checkbox'){v=el.checked}
   else if(el.type==='number'){v=Number(el.value||0)}
   else{v=el.value;if(NUM[key]&&v!==''&&!isNaN(Number(v))){v=Number(v)}}
@@ -789,6 +874,29 @@ function act(name,d,el){
   api('/api/v2/score','POST',{action:'reset'}).then(function(r){S.score=r;toast('已清空健康历史');if(S.page==='score')renderScore()}).catch(function(e){toast(e.message)});
   return}
  if(name==='closemodal'){closeModal();return}
+ if(name==='keynew'){openKeyModal();return}
+ if(name==='keycreate'){
+  var kn=$('kname'),kg=$('kgroup'),kd=$('kdays');
+  var nm=kn?kn.value.trim():'';
+  if(!nm){toast('先给这把 Key 起个名字');return}
+  toast('创建中…');
+  api('/api/v2/apikeys','POST',{action:'create',name:nm,group:kg?kg.value:'read',days:kd?Number(kd.value||0):0}).then(function(r){
+   S.api=r;showToken(r.token||'');
+   api('/api/v2/audit?page=1&size=10').then(function(a){S.audit=a;if(S.page==='setting'&&S.tab.set==='api')renderSetting()}).catch(function(){});
+  }).catch(function(e){toast('创建失败：'+e.message)});
+  return}
+ if(name==='keycopy'){
+  var tb=$('tokbox');if(!tb)return;
+  var txt=tb.textContent||'';
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){toast('已复制')},function(){toast('复制失败，手动选中吧')})}
+  else{var rg=document.createRange();rg.selectNodeContents(tb);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(rg);toast('已选中，按 Ctrl+C 复制')}
+  return}
+ if(name==='keytoggle'){api('/api/v2/apikeys','POST',{action:'toggle',id:d.id}).then(function(r){S.api=r;toast('已切换');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='keydel'){if(!confirm('删除这把 API Key？用它的脚本会立刻失效。'))return;
+  api('/api/v2/apikeys','POST',{action:'remove',id:d.id}).then(function(r){S.api=r;toast('已删除');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='auditsearch'){var ae=$('aq');setAudit('q',ae?ae.value.trim():'');return}
+ if(name==='auditrefresh'){loadAPI();return}
+ if(name==='auditpage'){setAudit('page',d.p);return}
  if(name==='omove'){var kk=d.k==='o'?'order':'rule';var arr=kk==='order'?stratOrder():stratRule();var i=Number(d.i),j=i+Number(d.d);
   if(j<0||j>=arr.length)return;var tmp=arr[i];arr[i]=arr[j];arr[j]=tmp;
   S.strat=S.strat||{};

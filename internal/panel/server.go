@@ -103,6 +103,8 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v2/export", sv.auth(sv.handleV2Export))
 	mux.HandleFunc("/api/v2/import", sv.auth(sv.handleV2Import))
 	mux.HandleFunc("/api/v2/diag", sv.auth(sv.handleV2Diag))
+	mux.HandleFunc("/api/v2/apikeys", sv.auth(sv.handleAPIKeys))
+	mux.HandleFunc("/api/v2/audit", sv.auth(sv.handleAudit))
 	mux.HandleFunc("/admin/v2", sv.handleAdmin)
 	mux.HandleFunc("/admin/classic", sv.handleClassic)
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
@@ -117,6 +119,11 @@ func (sv *Server) Handler() http.Handler {
 
 func (sv *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// 带 API Key 的请求走 Key 的权限组，和面板密码的 session 互不干扰。
+		if tok := apiToken(r); tok != "" {
+			sv.authByKey(w, r, next, tok)
+			return
+		}
 		s := sv.settings()
 		if !s.HasPassword() {
 			writeJSON(w, 409, map[string]any{"error": "面板还没有设置密码", "setup": true})
@@ -127,8 +134,57 @@ func (sv *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, 401, map[string]any{"error": "未登录"})
 			return
 		}
-		next(w, r)
+		next(w, withActor(r, "面板密码", "admin"))
 	}
+}
+
+// authByKey 用 API Key 鉴权，并按权限组判断这次请求能不能做。
+func (sv *Server) authByKey(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, tok string) {
+	persist := sv.auditOn()
+	ks := store.LoadAPIKeys()
+	k, ok := ks.Verify(tok)
+	if !ok {
+		store.AppendAudit(store.AuditEntry{
+			Actor:  "未知 Key",
+			Type:   store.AuditAuth,
+			Action: r.Method + " " + r.URL.Path + "（Key 无效、已停用或已过期）",
+			Result: "fail",
+			IP:     clientIP(r),
+		}, persist)
+		writeJSON(w, 401, map[string]any{"error": "API Key 无效、已停用或已过期"})
+		return
+	}
+	scope := scopeFor(r)
+	if !store.KeyCan(k.Group, scope) {
+		store.AppendAudit(store.AuditEntry{
+			Actor:  "key:" + k.Name,
+			Group:  k.Group,
+			Type:   store.AuditAuth,
+			Action: r.Method + " " + r.URL.Path + "（权限不足，需要 " + scope + "）",
+			Result: "fail",
+			IP:     clientIP(r),
+		}, persist)
+		writeJSON(w, 403, map[string]any{"error": "这把 Key 的权限组（" + store.GroupBy(k.Group).Label + "）不允许这个操作"})
+		return
+	}
+	ks.Touch(k.ID)
+	_ = store.SaveAPIKeys(ks)
+	typ := store.AuditRead
+	switch scope {
+	case store.ScopeConfig:
+		typ = store.AuditConfig
+	case store.ScopeControl:
+		typ = store.AuditControl
+	}
+	store.AppendAudit(store.AuditEntry{
+		Actor:  "key:" + k.Name,
+		Group:  k.Group,
+		Type:   typ,
+		Action: r.Method + " " + r.URL.Path,
+		Result: "ok",
+		IP:     clientIP(r),
+	}, persist)
+	next(w, withActor(r, "key:"+k.Name, k.Group))
 }
 
 func (sv *Server) setSession(w http.ResponseWriter) {
@@ -190,10 +246,19 @@ func (sv *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s := sv.settings()
 	if !s.CheckPassword(req.Password) {
+		store.AppendAudit(store.AuditEntry{
+			Actor:  "面板密码",
+			Group:  "admin",
+			Type:   store.AuditAuth,
+			Action: "登录（密码不正确）",
+			Result: "fail",
+			IP:     clientIP(r),
+		}, sv.auditOn())
 		time.Sleep(400 * time.Millisecond)
 		writeJSON(w, 401, map[string]any{"error": "密码不正确"})
 		return
 	}
+	sv.audit(r, store.AuditAuth, "登录面板", "", true)
 	sv.setSession(w)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

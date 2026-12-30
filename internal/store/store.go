@@ -478,8 +478,11 @@ type UIV2 struct {
 	HealthMin    int      `json:"health_min"` // 自动健康检测周期（分钟），0 = 关
 	HealthAt     string   `json:"health_at"`  // 上次自动健康检测时间
 	BWAt         string   `json:"bw_at"`      // 上次自动带宽测速时间
-	Timezone     string   `json:"timezone"`
-	GeoUpdated   string   `json:"geo_updated"`
+	// 设置 → API
+	AuditOff      bool   `json:"audit_off"`      // 关掉操作审计的持久化（只留内存最近 500 条）
+	DenyTelemetry bool   `json:"deny_telemetry"` // 拒绝遥测：不做自动更新检查，只留手动「检查更新」
+	Timezone      string `json:"timezone"`
+	GeoUpdated    string `json:"geo_updated"`
 }
 
 // StrategyUI 是「代理 → 策略」页的显示与命中顺序设置。

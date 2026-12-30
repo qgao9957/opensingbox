@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -114,6 +115,13 @@ func (sv *Server) handleV2Settings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 500, map[string]any{"error": err.Error()})
 			return
 		}
+		// 记下改了哪几组设置（只记字段名，不记值：里面可能带节点地址、订阅链接）。
+		keys := make([]string, 0, len(body.UI))
+		for k := range body.UI {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		sv.audit(r, store.AuditConfig, "修改设置", strings.Join(keys, ","), true)
 		writeJSON(w, 200, map[string]any{"ok": true, "ui": s.UI})
 	default:
 		methodNotAllowed(w)
@@ -333,7 +341,12 @@ func runSchedule() {
 		_ = s.Save()
 	}
 	if p := &s.UI.AutoUpdate; p.On && p.Time == hhmm && p.Last != day {
-		runAutoUpdate(sv)
+		if s.UI.DenyTelemetry {
+			// 开了「拒绝遥测」就不自动联网查版本，手动「检查更新」还能用。
+			logLine("自动更新：已按「拒绝遥测」跳过")
+		} else {
+			runAutoUpdate(sv)
+		}
 		p.Last = day
 		_ = s.Save()
 	}
