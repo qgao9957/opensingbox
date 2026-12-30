@@ -53,7 +53,8 @@ func parseSingBox(raw string) *Result {
 	}
 	seen := map[string]int{}
 	for _, o := range doc.Outbounds {
-		typ := strings.ToLower(cStr(o["type"]))
+		// 出站类型里的别名统一成规范名：http2 / naive+https 都是 naive
+		typ := store.NormalizeNodeType(cStr(o["type"]))
 		tag := strings.TrimSpace(cStr(o["tag"]))
 		if typ == "" {
 			res.Skipped++
@@ -81,6 +82,7 @@ func parseSingBox(raw string) *Result {
 		if tag == "" {
 			tag = fmt.Sprintf("%s:%d", server, port)
 		}
+		o["type"] = typ
 		node := store.Node{Tag: tag, Type: typ, Server: server, Outbound: o}
 		appendNode(res, seen, node)
 	}
@@ -89,6 +91,7 @@ func parseSingBox(raw string) *Result {
 
 // appendNode 把节点放进结果，重名时追加序号（各格式解析共用）。
 func appendNode(res *Result, seen map[string]int, node store.Node) {
+	node.Normalize() // http2 等别名统一成 naive
 	base := node.Tag
 	if n := seen[base]; n > 0 {
 		seen[base] = n + 1

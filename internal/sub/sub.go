@@ -1,6 +1,7 @@
 // Package sub 把订阅内容（分享链接列表）解析成出站节点。
 //
-// 支持：ss / vmess / vless / trojan / hysteria2 / tuic / naive 的常见分享链接，
+// 支持：ss / vmess / vless / trojan / hysteria2 / tuic / naive 的常见分享链接
+// （naive 另外认 http2:// 这个别名，等价于 naive+https://），
 // 以及 Clash / mihomo 的 YAML 订阅和 sing-box 的 JSON 订阅。
 // 订阅既可以是明文的多行链接，也可以是整段 base64（机场常见做法）。
 //
@@ -106,7 +107,8 @@ func parseLink(link string) (store.Node, error) {
 		return parseHysteria2(link)
 	case "tuic":
 		return parseTUIC(link)
-	case "naive", "naive+https", "naive+quic":
+	case "naive", "naive+https", "naive+quic", "naivehttps", "http2":
+		// http2:// 是 naiveproxy 分享链接的别名（naive over HTTP/2 + TLS），和 naive+https 等价
 		return parseNaive(link, scheme)
 	default:
 		return store.Node{}, fmt.Errorf("暂不支持的协议 %s", scheme)
@@ -459,7 +461,7 @@ func parseNaive(link, scheme string) (store.Node, error) {
 	}
 	creds := strings.SplitN(user, ":", 2)
 	if len(creds) != 2 || creds[0] == "" {
-		return store.Node{}, fmt.Errorf("naive 链接缺少用户名或密码")
+		return store.Node{}, fmt.Errorf("%s 链接缺少用户名或密码（naive 必须要账号密码）", scheme)
 	}
 	username, password := creds[0], creds[1]
 	if v, e := url.PathUnescape(username); e == nil {

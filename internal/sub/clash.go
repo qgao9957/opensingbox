@@ -161,7 +161,8 @@ func clashNode(p map[string]any) (store.Node, error) {
 		sni := firstNonEmpty(cStr(p["sni"]), cStr(p["servername"]), server)
 		out["tls"] = tlsBlock(sni, fp, cStr(p["alpn"]), insecure)
 
-	case "naive":
+	case "naive", "http2", "naive+https", "naivehttps":
+		// http2 是 naive 的别名（有的订阅直接写 type: http2）
 		out["type"] = "naive"
 		out["username"] = cStr(p["username"])
 		out["password"] = cStr(p["password"])

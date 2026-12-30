@@ -25,7 +25,7 @@
 
 - **一条命令安装**：`curl ... | sh`，自动识别 OpenWrt / Debian / Ubuntu，x86_64 / aarch64。
 - **双内核可选**：sing-box 与 mihomo 同时装，面板或命令行一键切换；`opensingbox core run` 按当前设置拉起对应内核。
-- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` 节点会被识别。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），但它要加载 Chromium 的 `libcronet.so`——官方 Linux 包里带了这个 so，但只有和 sing-box 二进制放在同一目录才会被加载，只拷二进制就会 `cronet: library not found` 后 FATAL（本项目安装脚本会把两者一起装到 `bin/`）。OpenWrt（musl）上安装脚本会改用官方 `-musl` 静态包，cronet 被静态编进二进制，不需要 `libcronet.so`（实测 `naive` 配置 `check` 通过）。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
+- **支持 naive 协议**：订阅里的 `naive+https://` / `naive+quic://` / `naive://` 节点会被识别，`http2://` 作为 naive 的别名同样认（Clash 的 `type: http2`、sing-box 出站的 `"type": "http2"` 也会归一成 `naive`）。mihomo 侧是纯 Go 原生实现（`naiveproxy-go` + utls，不依赖 cronet），但要 **1.19.36 及以上**——1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让整个内核 fatal 起不来；sing-box 从 1.13.0 起也有 naive 出站（`with_naive_outbound`），但它要加载 Chromium 的 `libcronet.so`——官方 Linux 包里带了这个 so，但只有和 sing-box 二进制放在同一目录才会被加载，只拷二进制就会 `cronet: library not found` 后 FATAL（本项目安装脚本会把两者一起装到 `bin/`）。OpenWrt（musl）上安装脚本会改用官方 `-musl` 静态包，cronet 被静态编进二进制，不需要 `libcronet.so`（实测 `naive` 配置 `check` 通过）。所以面板按内核分别探测（mihomo 读版本号，sing-box 试跑一份最小 naive 配置），探到能用才把节点写进配置，否则跳过并提示。
 - **TUN 全局代理**：建 `opensingbox0` TUN 接口接管整机流量，不依赖客户端设置代理。
 - **三种代理模式**：规则代理 / 全局代理 / 直连，面板点一下就切，也可以 `opensingbox mode global`。
 - **多订阅合并 + 对外订阅**：把几条机场订阅合成一份，再发布一个订阅地址，手机 / 电脑 / 电视盒子都能订，不用登录面板。
@@ -33,7 +33,7 @@
 - **自带面板**：左侧导航 + 卡片式控制台，概览 / 订阅 / 节点 / 设置 / 日志五页，默认端口 `3323`。
 - **黑白名单**：按域名、IP 或进程强制走代理、强制直连（含子域名），优先级高于代理模式；面板「设置 → 黑白名单」或 `opensingbox lists` 管理，局域网段已内置直连。
 - **IP 段限速**：按局域网设备的 IP 单独限速（上下行可分别设），走系统 `tc`，与用哪个内核无关；面板「设置 → IP 段限速」或 `opensingbox limit` 管理。
-- **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive / socks / http。
+- **订阅管理**：粘贴机场订阅链接或分享链接就能导入，支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive（含 `http2://` 别名）/ socks / http。
 - **节点热切换**：走 Clash API 切策略组，不重启内核、不断已建立连接。
 - **zashboard 前端**：`/ui/` 直接托管官方前端，同源反代 Clash API，登录态共享。
 - **可改名发行**：目录、服务名、命令、TUN 接口名全部带 `opensingbox` 前缀，改一处就能换成你的名字。
@@ -205,7 +205,7 @@ opensingbox logs            # 看内核日志末尾
 | 配置 | `data/sing-box.json` | `data/mihomo.yaml` |
 | 分流规则 | GeoSite-CN / GeoIP-CN 规则集 | `GEOSITE,cn` / `GEOIP,CN` |
 | ss / vmess / vless / trojan / hysteria2 / tuic | ✅ | ✅ |
-| naive（`naive+https` / `naive+quic`） | ⚠️ 有 naive 出站（1.13.0+）；glibc 包需要 `libcronet.so` 与二进制同目录，OpenWrt 的 musl 静态包已把 cronet 静态编入；探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
+| naive（`naive+https` / `naive+quic` / `http2` 别名） | ⚠️ 有 naive 出站（1.13.0+）；glibc 包需要 `libcronet.so` 与二进制同目录，OpenWrt 的 musl 静态包已把 cronet 静态编入；探测不通过时这些节点会被跳过 | ✅ 1.19.36+ 原生实现，不依赖 cronet（更低版本会跳过这些节点） |
 
 切换方式两种，效果一样：
 
@@ -424,7 +424,8 @@ sing-box、mihomo（GPL-3.0）和 zashboard（MIT）都是原样分发的第三�
 
 **订阅里有 naive 节点，导入后连不上？**
 
-两个内核的情况不一样，面板对每个内核分别探测：
+先确认节点到底有没有被认出来：`http2://` 是 naive 的别名，本项目三种订阅格式（分享链接、Clash YAML、sing-box JSON）都按 naive 处理，`opensingbox sub list` / 面板节点页能看到就是认出来了。
+认出来但连不上，是内核能力问题——两个内核的情况不一样，面板对每个内核分别探测：
 
 - **mihomo（推荐）**：1.19.36 起原生支持基于 naive 的出站，纯 Go 实现，不用 cronet。
   1.19.35 及更早没有这个出站，配置里出现 `type: naive` 会让内核直接

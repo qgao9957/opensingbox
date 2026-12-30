@@ -232,3 +232,27 @@ func TestParseMixedStillWorks(t *testing.T) {
 		t.Fatalf("分享链接解析回归：%d 个节点，错误 %v", len(res.Nodes), res.Errs)
 	}
 }
+
+// 有的 Clash 订阅把 naive 节点写成 type: http2，也要认。
+func TestParseClashHTTP2Alias(t *testing.T) {
+	raw := `proxies:
+  - name: "H2-01"
+    type: http2
+    server: n.example.com
+    port: 443
+    username: u
+    password: p
+    sni: n.example.com
+`
+	res := Parse(raw)
+	if len(res.Nodes) != 1 {
+		t.Fatalf("解析失败：跳过 %d，错误 %v", res.Skipped, res.Errs)
+	}
+	n := res.Nodes[0]
+	if n.Type != "naive" || n.Outbound["type"] != "naive" {
+		t.Errorf("type: http2 应变成 naive，实际 Type=%s，出站 type=%v", n.Type, n.Outbound["type"])
+	}
+	if n.Outbound["username"] != "u" || n.Outbound["password"] != "p" {
+		t.Errorf("账号密码丢了：%v", n.Outbound)
+	}
+}

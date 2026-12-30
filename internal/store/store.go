@@ -194,10 +194,41 @@ type Node struct {
 	Outbound map[string]any `json:"outbound"`
 }
 
+// NodeTypeNaive 是 naive 节点的规范类型名。
+const NodeTypeNaive = "naive"
+
+// NormalizeNodeType 把节点类型的别名归一。
+// naiveproxy 的分享链接除了 naive://，还常见 naive+https://、http2:// 这两种写法，
+// 机场订阅里也有直接写 http2 的；它们指的都是同一个 naive 出站，统一归到 naive。
+func NormalizeNodeType(t string) string {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "naive", "naive+https", "naive+quic", "naivehttps", "http2", "https2":
+		return NodeTypeNaive
+	}
+	return strings.ToLower(strings.TrimSpace(t))
+}
+
+// Normalize 把节点类型别名（http2 等）统一成规范名，Type 与 Outbound["type"] 一起改，
+// 免得老配置里存着 http2 被内核当成非法出站类型。
+func (n *Node) Normalize() {
+	if n == nil {
+		return
+	}
+	n.Type = NormalizeNodeType(n.Type)
+	if n.Outbound == nil {
+		return
+	}
+	if t, ok := n.Outbound["type"].(string); ok {
+		if want := NormalizeNodeType(t); want != t {
+			n.Outbound["type"] = want
+		}
+	}
+}
+
 // NeedsMihomo 标记「naive 这类节点」：mihomo 1.19.36+ 原生支持，sing-box 要带 naive 出站的构建（glibc 包需 libcronet.so，musl 包已静态编入）。
 // 真正放不放行由 core.NaiveSupported() 探测当前二进制决定，这里只标类型。
 func (n Node) NeedsMihomo() bool {
-	return strings.EqualFold(n.Type, "naive")
+	return NormalizeNodeType(n.Type) == NodeTypeNaive
 }
 
 // Lists 是黑白名单：按域名、IP 或进程名强制走代理、强制直连。
@@ -395,6 +426,10 @@ func Load() (*Settings, error) {
 	s.PanelName = NormalizePanelName(s.PanelName)
 	s.Core = NormalizeCore(s.Core)
 	s.Mode = NormalizeMode(s.Mode)
+	// 老版本订阅里 naive 可能被存成 http2 之类的别名，加载时统一成规范名
+	for i := range s.Nodes {
+		s.Nodes[i].Normalize()
+	}
 	// 老版本只有一个 sub_url：升级后当成第一条订阅源，方便直接在面板里继续加源合并
 	if len(s.Subs) == 0 && strings.TrimSpace(s.SubURL) != "" {
 		s.Subs = []SubSource{{ID: "legacy", Name: "默认订阅", URL: strings.TrimSpace(s.SubURL), Updated: s.SubUpdated}}

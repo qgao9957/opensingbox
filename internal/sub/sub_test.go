@@ -120,3 +120,42 @@ func TestUnsupportedAndBadLines(t *testing.T) {
 		t.Errorf("应该记录跳过的行数")
 	}
 }
+
+// http2:// 是 naiveproxy 分享链接的别名，机场订阅里常见；必须解析成 naive 出站，
+// 否则面板导入后会报「暂不支持的协议 http2」，节点全被跳过。
+func TestParseNaiveAliases(t *testing.T) {
+	for _, link := range []string{
+		"http2://user:pass@n.example.com:443#NA-1",
+		"naive+https://user:pass@n.example.com:443?sni=n.example.com#NA-2",
+		"HTTP2://user:pass@n.example.com:8443#NA-3",
+	} {
+		res := Parse(link)
+		if len(res.Nodes) != 1 {
+			t.Fatalf("%s 解析失败：跳过 %d，错误 %v", link, res.Skipped, res.Errs)
+		}
+		n := res.Nodes[0]
+		if n.Type != "naive" || n.Outbound["type"] != "naive" {
+			t.Errorf("%s 应解析成 naive，实际 Type=%s，出站 type=%v", link, n.Type, n.Outbound["type"])
+		}
+		if !n.NeedsMihomo() {
+			t.Errorf("%s 应被标记为需要 mihomo 1.19.36+", link)
+		}
+		if n.Outbound["username"] != "user" || n.Outbound["password"] != "pass" {
+			t.Errorf("%s 账号密码丢了：%v", link, n.Outbound)
+		}
+		if n.Server != "n.example.com" {
+			t.Errorf("%s 服务器地址不对：%s", link, n.Server)
+		}
+	}
+}
+
+// 缺账号密码的 http2 链接要报错跳过，不能生成一个起不来的节点。
+func TestParseNaiveAliasWithoutAuth(t *testing.T) {
+	res := Parse("http2://n.example.com:443#NOAUTH")
+	if len(res.Nodes) != 0 {
+		t.Fatalf("没有账号密码不该生成节点：%v", res.Nodes)
+	}
+	if len(res.Errs) == 0 {
+		t.Fatal("应当报错并提示缺少用户名或密码")
+	}
+}

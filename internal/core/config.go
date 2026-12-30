@@ -37,6 +37,10 @@ func Build(s *store.Settings) (map[string]any, error) {
 		for k, v := range n.Outbound {
 			obj[k] = v
 		}
+		// 兜底：出站类型里的别名（http2 等）统一成内核认的 naive
+		if t, ok := obj["type"].(string); ok {
+			obj["type"] = store.NormalizeNodeType(t)
+		}
 		obj["tag"] = n.Tag
 		nodes = append(nodes, obj)
 		nodeTags = append(nodeTags, n.Tag)

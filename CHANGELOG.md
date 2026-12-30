@@ -2,6 +2,16 @@
 
 ## 未发布
 
+**订阅导入：把 http2:// 当成 naive 的别名**
+
+- naiveproxy 的分享链接除了 `naive://` / `naive+https://`，还常被写成 `http2://`；以前遇到这种链接一律
+  「暂不支持的协议 http2」，节点被整条跳过，看起来就像订阅里 naive 全丢了。
+- 现在三种入口都认这个别名：分享链接列表里的 `http2://`（大小写都认）走 `parseNaive`；
+  Clash YAML 里 `type: http2` 按 naive 解析；sing-box JSON 里出站 `"type": "http2"` 归一成 `naive`。
+- 新增 `store.NormalizeNodeType()`（`http2` / `naive+https` / `naive+quic` / `naivehttps` / `https2` → `naive`）：
+  解析、`settings.json` 加载、sing-box 渲染、mihomo 渲染四处都做一次兜底，老配置里存着的 `http2` 也不会再让内核起不来。
+- 缺账号密码的 `http2://` 链接会明确报「缺少用户名或密码（naive 必须要账号密码）」，不再生成坏节点。
+
 **面板名称与端口：设置页里可以直接改**
 
 - 新增 `panel_name` 设置项（默认 `opensingbox`，最长 24 字）：面板标题、侧栏品牌名、登录页与初始化页抬头都跟着变；

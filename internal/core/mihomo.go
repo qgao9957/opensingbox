@@ -353,7 +353,8 @@ func toMihomoProxy(n store.Node) (omap, bool) {
 		p = append(p, tlsOpts(tls)...)
 		return p, true
 
-	case "naive":
+	case "naive", "http2":
+		// http2 是 naive 的别名（订阅里可能残留这种写法）
 		p := base("naive")
 		p = append(p,
 			kv("username", sVal(o, "username")),
