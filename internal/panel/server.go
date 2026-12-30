@@ -99,6 +99,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/conns", sv.auth(sv.handleConns))
 	mux.HandleFunc("/api/groups", sv.auth(sv.handleGroups))
 	mux.HandleFunc("/api/v2/settings", sv.auth(sv.handleV2Settings))
+	mux.HandleFunc("/api/v2/score", sv.auth(sv.handleScore))
 	mux.HandleFunc("/api/v2/export", sv.auth(sv.handleV2Export))
 	mux.HandleFunc("/api/v2/import", sv.auth(sv.handleV2Import))
 	mux.HandleFunc("/api/v2/diag", sv.auth(sv.handleV2Diag))

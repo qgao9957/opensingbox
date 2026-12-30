@@ -337,6 +337,55 @@ func runSchedule() {
 		p.Last = day
 		_ = s.Save()
 	}
+	// 节点健康检测 / 带宽测速：按「后端设置」里的周期各跑一轮（只测优选池，别把全池子都拉起来）。
+	if s.UI.HealthMin > 0 && due(s.UI.HealthAt, time.Duration(s.UI.HealthMin)*time.Minute, now) {
+		s.UI.HealthAt = now.Format("2006-01-02 15:04:05")
+		_ = s.Save()
+		go func() {
+			if _, _, err := runHealth(sv.settings(), nil, nil, false); err != nil {
+				logLine("自动健康检测失败：%v", err)
+			}
+		}()
+	}
+	if s.UI.BWCycleH > 0 && due(s.UI.BWAt, time.Duration(s.UI.BWCycleH)*time.Hour, now) {
+		s.UI.BWAt = now.Format("2006-01-02 15:04:05")
+		_ = s.Save()
+		go func() { runAutoBW(sv) }()
+	}
+}
+
+// due 判断周期任务是否到点：从没跑过，或者离上次已经超过间隔。
+func due(last string, every time.Duration, now time.Time) bool {
+	if every <= 0 {
+		return false
+	}
+	if last == "" {
+		return true
+	}
+	t, err := time.ParseInLocation("2006-01-02 15:04:05", last, now.Location())
+	if err != nil {
+		return true
+	}
+	return now.Sub(t) >= every
+}
+
+// runAutoBW 自动带宽测速：只在节点测过延迟的前提下跑，避免给一堆死节点发请求。
+func runAutoBW(sv *Server) {
+	s := sv.settings()
+	lat := store.LoadLatency()
+	alive := make([]string, 0, len(s.Nodes))
+	for _, n := range s.Nodes {
+		if lat[n.Tag].Effective() < 1<<20 {
+			alive = append(alive, n.Tag)
+		}
+	}
+	if len(alive) == 0 {
+		return
+	}
+	// 只测最优的那几个，够用来体现「这条订阅到底快不快」。
+	if _, _, err := runBandwidth(s, store.Fastest(alive, 3), nil, false); err != nil {
+		logLine("自动带宽测速失败：%v", err)
+	}
 }
 
 // runAutoUpdate 是「自动更新」：先把面板换成最新发行版，再拉一次配套内核。

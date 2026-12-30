@@ -93,6 +93,7 @@ pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:1
   <div class="logo">OB</div>
   <button class="nav" data-page="overview"><span class="ico">◎</span>概览</button>
   <button class="nav" data-page="proxy"><span class="ico">🌐</span>代理</button>
+  <button class="nav" data-page="score"><span class="ico">★</span>评分</button>
   <button class="nav" data-page="conn"><span class="ico">⇄</span>连接</button>
   <button class="nav" data-page="setting"><span class="ico">⚙</span>设置</button>
   <div class="foot"><span id="livedot" class="dotlive"></span><span id="livever">-</span><a href="/admin/classic">经典版</a></div>
@@ -105,7 +106,7 @@ pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:1
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null};
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score'};
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
@@ -149,6 +150,7 @@ function render(){
  var v=$('view');
  if(S.page==='overview'){renderOverview();return}
  if(S.page==='proxy'){renderProxy();return}
+ if(S.page==='score'){renderScore();return}
  if(S.page==='conn'){renderConn();return}
  renderSetting();
 }
@@ -379,6 +381,56 @@ function sorted(){return (S.nodes||[]).slice().sort(function(a,b){return (eff(a)
 function setGroupRoute(el){api('/api/traffic','POST',{group:el.dataset.group,out:el.value}).then(function(){toast('已切换 '+el.dataset.group);refresh()}).catch(function(e){toast('失败：'+e.message)})}
 function selectNode(tag){api('/api/nodes/select','POST',{tag:tag}).then(function(d){toast('已切到 '+tag+(d&&d.warn?'（'+d.warn+'）':''));refresh()}).catch(function(e){toast('失败：'+e.message)})}
 
+/* ---------------- 节点评分 ---------------- */
+function loadScore(){return api('/api/v2/score').then(function(d){S.score=d})}
+function gradeBadge(g){
+ var m={A:['g','A'],B:['y','B'],C:['','C'],D:['r','D'],unsupported:['r','不支持']},v=m[g]||['','—'];
+ return '<span class="badge '+v[0]+'">'+v[1]+'</span>'
+}
+function scoreCls(s,th){th=th||[56,70];return s>=th[1]?'g':(s>=th[0]?'y':'r')}
+function scoreBar(v,cls){var p=Math.max(0,Math.min(100,Number(v||0)));return '<div class="bar"><i class="'+cls+'" style="width:'+p+'%"></i></div>'}
+function renderScore(){
+ $('title').textContent='节点评分';
+ $('topActions').innerHTML='<button class="pri" data-act="scorehealth">健康检测</button><button class="sm" data-act="scorehealthall">检测全部</button><button data-act="scorebw">带宽测速</button><button class="sm" data-act="scorereset">清空历史</button>';
+ if(!S.score){
+  $('view').innerHTML='<div class="empty">正在加载评分数据…</div>';
+  loadScore().then(function(){if(S.page==='score')renderScore()}).catch(function(e){$('view').innerHTML='<div class="empty">'+esc(e.message)+'</div>'});
+  return;
+ }
+ var d=S.score,sm=d.summary||{},w=d.weights||{},pr=d.probe||{},th=d.th||{},bwth=th.bw||[5,20,100];
+ var subs=(d.subs||[]).slice(),nodes=(d.nodes||[]).slice();
+ var html='<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-bottom:12px">'
+  +'<div class="card"><div class="mini">订阅</div><div class="num">'+(sm.subs||0)+'</div></div>'
+  +'<div class="card"><div class="mini">节点</div><div class="num">'+(sm.nodes||0)+'</div></div>'
+  +'<div class="card"><div class="mini">可用 / 失败</div><div class="num">'+(sm.alive||0)+'<small>/ '+(sm.failed||0)+'</small></div></div>'
+  +'<div class="card"><div class="mini">健康检测样本</div><div class="num">'+(sm.samples||0)+'</div></div></div>';
+ html+='<div class="card" style="margin-bottom:12px"><h3>评分口径<span class="r"><button class="sm" data-act="scoreset">评分设置</button></span></h3>'
+  +'<div class="mini">综合质量分 = 延迟分 × '+(w.delay||0)+' + 带宽分 × '+(w.bw||0)+' + 抖动分 × '+(w.jitter||0)+'（未测过的维度不参与，按剩余权重折算），最后乘可用率；带宽分按 '+bwth.join(' / ')+' Mbps 分档</div>'
+  +'<div class="mini" style="margin-top:4px">自动健康检测 '+(pr.health_min?('每 '+pr.health_min+' 分钟'):'关闭')+'（上次 '+esc(pr.health_at||'—')+'）· 带宽测速 每 '+esc(pr.cycle_h||0)+' 小时（上次 '+esc(pr.bw_at||'—')+'）</div>'
+  +'<div class="mini" style="margin-top:2px">带宽测速地址 '+esc(pr.url||'')+'（'+(Math.round((pr.size||0)/1048576))+' MB，按整包下载耗时估算）</div></div>';
+ html+='<div class="sect">订阅质量（按综合分排序）</div>';
+ subs.forEach(function(s){
+  var cls=scoreCls(s.score,th.score);
+  html+='<div class="card" style="margin-bottom:10px;cursor:pointer'+(S.scoreFilter===s.name?';border-color:#2b9b70':'')+'" data-act="scorefilter" data-sub="'+esc(s.name)+'">'
+   +'<h3>'+esc(s.name)+'<span class="r"><span class="badge '+cls+'">'+s.score+' 分</span>'+gradeBadge(s.grade)+'</span></h3>'
+   +scoreBar(s.score,cls)
+   +'<div class="mini" style="margin-top:6px">节点 '+(s.nodes||0)+' · 可用 '+(s.alive||0)+' · 失败 '+(s.failed||0)+' · 可用率 '+(s.tries?((s.avail||0)+'%'):'未检测')+' · 检测 '+(s.tries||0)+' 次</div>'
+   +'<div class="mini">延迟 '+(s.delay?(s.delay+'ms'):'—')+' · 抖动 '+(s.jitter?(s.jitter+'ms'):'—')+' · 带宽 '+(s.bw?(s.bw+' Mbps'):'—')+' · 最近检测 '+esc(s.at||'—')+'</div></div>';
+ });
+ if(!subs.length)html+='<div class="card" style="margin-bottom:10px"><div class="empty">还没有订阅，先去「设置 → 订阅管理」加一条</div></div>';
+ var list=nodes.filter(function(n){return !S.scoreFilter||n.sub===S.scoreFilter});
+ html+='<div class="card"><h3>节点明细<span class="r">'+(S.scoreFilter?('订阅：'+esc(S.scoreFilter)+' <button class="sm" data-act="scorefilter" data-sub="">看全部</button>'):'按质量分排序')+' · 显示 '+Math.min(list.length,300)+'/'+list.length+'</span></h3><table><thead><tr><th>节点</th><th>订阅</th><th class="r">检测</th><th class="r">可用率</th><th class="r">延迟</th><th class="r">抖动</th><th class="r">带宽</th><th class="r">评分</th></tr></thead><tbody>';
+ list.slice(0,300).forEach(function(n){
+  html+='<tr><td>'+esc(n.tag)+(n.pool?' <span class="badge">池</span>':'')+(n.grade==='unsupported'?' <span class="badge r">内核不支持</span>':'')+'</td>'
+   +'<td class="mini">'+esc(n.sub)+'</td><td class="r">'+(n.tries||0)+'</td><td class="r">'+(n.tries?(n.avail+'%'):'—')+'</td>'
+   +'<td class="r">'+(n.delay?(n.delay+'ms'):'—')+'</td><td class="r">'+((n.tries>=2&&n.delay)?(n.jitter+'ms'):'—')+'</td>'
+   +'<td class="r">'+(n.bw?(n.bw+' Mbps'):'—')+'</td><td class="r"><span class="badge '+scoreCls(n.score,th.score)+'">'+n.score+'</span></td></tr>';
+ });
+ if(!list.length)html+='<tr><td colspan="8" class="mini">没有节点</td></tr>';
+ html+='</tbody></table></div>';
+ $('view').innerHTML=html;
+}
+
 /* ---------------- 连接 ---------------- */
 function renderConn(){
  $('title').textContent='连接';
@@ -585,6 +637,7 @@ function renderSetting(){
    +v2txt('bw_custom',u.bw_custom,'https://speed.example.com/100mb.bin',0)+'</div>'
    +'<div class="hr"></div><div class="sect">评分权重（%）</div><div class="flex">'
    +'<span class="mini">延时</span>'+v2txt('w_delay',u.w_delay,'',60)+'<span class="mini">带宽</span>'+v2txt('w_bw',u.w_bw,'',60)+'<span class="mini">抖动</span>'+v2txt('w_jitter',u.w_jitter,'',60)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="mini">自动健康检测</span>'+v2txt('health_min',u.health_min,'',70)+'<span class="mini">分钟（0 = 关，只测优选池）</span><button class="sm" data-act="goscore">去评分页</button></div>'
    +'<div class="sect">业务优选</div><div class="flex"><span class="mini">可靠性衰减</span>'+v2txt('decay_min',u.decay_min,'',60)+'<span class="mini">分钟</span>'
    +'<span class="mini">可信度效期</span>'+v2txt('ttl_sec',u.ttl_sec,'',60)+'<span class="mini">秒</span></div>'
    +'<div class="sect">解锁检测</div><div class="flex"><span class="mini">周期</span><select><option>每 1 天</option><option>每 3 天</option><option>每 7 天</option></select><button class="sm" data-act="unlock">立即检测</button><span class="badge">空闲</span></div>'
@@ -631,12 +684,14 @@ function loadV2(){
 }
 function collectV2(){
  var root={},arrs={};
+ // 这些字段后端是整数：文本框里填的字符串要先转成数字，否则保存时会被后端丢掉。
+ var NUM={radius:1,bw_cycle_h:1,bw_max_mb:1,w_delay:1,w_bw:1,w_jitter:1,decay_min:1,ttl_sec:1,retention_months:1,health_min:1};
  Array.prototype.forEach.call(document.querySelectorAll('[data-ui]'),function(el){
   var key=el.getAttribute('data-ui'),v;
   if(el.hasAttribute('data-bool')){v=el.classList.contains('on')}
   else if(el.type==='checkbox'){v=el.checked}
   else if(el.type==='number'){v=Number(el.value||0)}
-  else{v=el.value}
+  else{v=el.value;if(NUM[key]&&v!==''&&!isNaN(Number(v))){v=Number(v)}}
   var i=el.getAttribute('data-i');
   if(i!==null){
    if(!arrs[key])arrs[key]=[];
@@ -709,6 +764,30 @@ function act(name,d,el){
  if(name==='updgeo'){toast('Geo 数据随内核更新一起拉取，正在更新内核…');api('/api/update','POST',{core:true,force:true}).then(function(){toast('内核与 Geo 数据已更新');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='unlock'){toast('当前没有启用解锁匹配的分流，先到「目标分流」开启');return}
  if(name==='strat'){openStrat();return}
+ if(name==='scorefilter'){S.scoreFilter=d.sub||'';renderScore();return}
+ if(name==='scoreset'){S.tab.set='core';setPage('setting');return}
+ if(name==='goscore'){S.score=null;setPage('score');return}
+ if(name==='scorehealth'||name==='scorehealthall'){
+  var all=name==='scorehealthall';
+  toast(all?'健康检测全部节点，节点多时较慢…':'健康检测优选池…');
+  api('/api/v2/score','POST',{action:'health',all:all}).then(function(r){
+   S.score=r;var x=(r&&r.run)||{};
+   toast('检测完成：成功 '+(x.ok||0)+'，失败 '+(x.fail||0)+(x.error?'（'+x.error+'）':''));
+   if(S.page==='score')renderScore();
+  }).catch(function(e){toast('检测失败：'+e.message)});
+  return}
+ if(name==='scorebw'){
+  toast('带宽测速中，别同时跑别的测速…');
+  api('/api/v2/score','POST',{action:'bandwidth'}).then(function(r){
+   S.score=r;var x=(r&&r.run)||{};
+   toast('带宽测速完成：成功 '+(x.ok||0)+'，失败 '+(x.fail||0)+(x.error?'（'+x.error+'）':''));
+   if(S.page==='score')renderScore();
+  }).catch(function(e){toast('带宽测速失败：'+e.message)});
+  return}
+ if(name==='scorereset'){
+  if(!confirm('清空所有节点的健康历史？测速结果（latency.json）不受影响。'))return;
+  api('/api/v2/score','POST',{action:'reset'}).then(function(r){S.score=r;toast('已清空健康历史');if(S.page==='score')renderScore()}).catch(function(e){toast(e.message)});
+  return}
  if(name==='closemodal'){closeModal();return}
  if(name==='omove'){var kk=d.k==='o'?'order':'rule';var arr=kk==='order'?stratOrder():stratRule();var i=Number(d.i),j=i+Number(d.d);
   if(j<0||j>=arr.length)return;var tmp=arr[i];arr[i]=arr[j];arr[j]=tmp;

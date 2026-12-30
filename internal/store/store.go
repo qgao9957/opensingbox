@@ -475,6 +475,9 @@ type UIV2 struct {
 	DecayMin     int      `json:"decay_min"`
 	TTLSec       int      `json:"ttl_sec"`
 	RetentionMon int      `json:"retention_months"`
+	HealthMin    int      `json:"health_min"` // 自动健康检测周期（分钟），0 = 关
+	HealthAt     string   `json:"health_at"`  // 上次自动健康检测时间
+	BWAt         string   `json:"bw_at"`      // 上次自动带宽测速时间
 	Timezone     string   `json:"timezone"`
 	GeoUpdated   string   `json:"geo_updated"`
 }
@@ -532,6 +535,7 @@ func DefaultUI() UIV2 {
 		DecayMin:     60,
 		TTLSec:       60,
 		RetentionMon: 3,
+		HealthMin:    30,
 		Timezone:     "Asia/Shanghai",
 	}
 }
@@ -594,6 +598,20 @@ func (u *UIV2) Normalize() {
 	}
 	if u.WDelay+u.WBW+u.WJitter == 0 {
 		u.WDelay, u.WBW, u.WJitter = d.WDelay, d.WBW, d.WJitter
+	}
+	// 权重按百分比收口：每项限 0~100，三项加起来不为 100 时按比例折算，免得出现 300% 的怪值。
+	if u.WDelay < 0 || u.WDelay > 100 {
+		u.WDelay = d.WDelay
+	}
+	if u.WBW < 0 || u.WBW > 100 {
+		u.WBW = d.WBW
+	}
+	if u.WJitter < 0 || u.WJitter > 100 {
+		u.WJitter = d.WJitter
+	}
+	// 0 = 关闭自动健康检测（老设置文件没有这个字段时也落在关闭上，不偷偷跑测试）。
+	if u.HealthMin < 0 || u.HealthMin > 1440 {
+		u.HealthMin = 0
 	}
 	if u.DecayMin <= 0 {
 		u.DecayMin = d.DecayMin

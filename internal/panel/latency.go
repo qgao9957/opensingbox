@@ -126,6 +126,18 @@ func (sv *Server) handleLatency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 顺手记一份健康历史：评分页的可用率、健康检测次数、抖动都从这里算，
+	// 这样在「代理 → 节点」里点测速也能喂数据，不必非去评分页点。
+	hl := store.LoadHealth()
+	for tag, v := range res {
+		h := hl[tag]
+		h.Add(store.HealthSample{At: now, TCP: v.TCP, Real: v.Real, OK: v.TCP > 0 || v.Real > 0}, store.HealthKeep)
+		hl[tag] = h
+	}
+	if err := store.SaveHealth(hl); err != nil {
+		logLine("健康历史落盘失败：%v", err)
+	}
+
 	// 只按本次测的那个维度判成败（否则会拿上一次另一维度的旧结果混淆）。
 	ok, fail := 0, 0
 	for _, v := range res {
