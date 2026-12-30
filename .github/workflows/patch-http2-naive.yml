@@ -1,0 +1,50 @@
+name: patch-http2-naive
+
+# 一次性补丁：把 http2:// 当成 naive 的别名（订阅链接 / Clash YAML / sing-box JSON 三条入口）。
+# 跑完可以直接删掉这个 workflow 和 .github/scripts/patch-http2-naive.py。
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/patch-http2-naive.yml
+      - .github/scripts/patch-http2-naive.py
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: patch-http2-naive
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 打补丁
+        run: python3 .github/scripts/patch-http2-naive.py .
+      - name: 看看改了什么
+        run: git --no-pager diff --stat
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+      - name: 编译与测试
+        run: |
+          gofmt -l internal/
+          go vet ./...
+          go test ./internal/...
+      - name: 提交并推送
+        run: |
+          if git diff --quiet; then
+            echo "没有需要修改的地方，跳过"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add internal/store/store.go internal/store/node_type_test.go internal/sub internal/core/mihomo.go internal/core/config.go CHANGELOG.md README.md
+          git commit -m "订阅：http2:// 作为 naive 别名，三条导入入口都认"
+          git push
