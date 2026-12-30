@@ -1,1 +1,0 @@
-# 已废弃：本文件仅为占位，真正的补丁在 ui-v2.part1 / ui-v2.part2（base64+xz），由 .github/workflows/apply-ui-v2.yml 一次性应用，已合入 main。
