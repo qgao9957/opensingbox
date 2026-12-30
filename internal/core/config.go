@@ -200,6 +200,18 @@ func Build(s *store.Settings) (map[string]any, error) {
 	}
 	routeRules = append(routeRules, map[string]any{"ip_is_private": true, "outbound": "direct"})
 	if mode == store.ModeRule {
+		// 先按类别识别分流：YouTube / Telegram / Netflix … 明确走代理组，
+		// 免得被后面的 geosite-cn / geoip-cn 误判成直连（Telegram 的 IP 段尤其容易）。
+		if final != "direct" {
+			for _, g := range TrafficGroups {
+				if len(g.Domains) > 0 {
+					routeRules = append(routeRules, map[string]any{"domain_suffix": g.Domains, "outbound": final})
+				}
+				if len(g.CIDRs) > 0 {
+					routeRules = append(routeRules, map[string]any{"ip_cidr": g.CIDRs, "outbound": final})
+				}
+			}
+		}
 		routeRules = append(routeRules,
 			map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": "direct"},
 			map[string]any{"rule_set": []string{"geoip-cn"}, "outbound": "direct"},
@@ -288,6 +300,25 @@ func procRule(procs []string, outbound string) map[string]any {
 }
 
 // routeRuleSets 只在规则模式下加载国内规则集，全局/直连模式不必白下载。
+// TrafficGroup 是一类需要单独识别分流的流量（机场套餐里最常被问的几类）。
+type TrafficGroup struct {
+	Name    string   // 面板里显示的名字
+	Domains []string // 命中的域名后缀
+	CIDRs   []string // 少数只有 IP 段的（如 Telegram）
+}
+
+// TrafficGroups 是内置的分流识别表：面板上会把这几类流量各自走哪个出口显示出来。
+// 只用域名/IP 后缀，不依赖在线规则集，断网/机场被墙也能正常启动。
+var TrafficGroups = []TrafficGroup{
+	{Name: "YouTube", Domains: []string{"youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "youtube-nocookie.com"}},
+	{Name: "Telegram", Domains: []string{"telegram.org", "telegram.me", "t.me", "tdesktop.com", "telesco.pe"}, CIDRs: []string{"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "95.161.64.0/20"}},
+	{Name: "Netflix", Domains: []string{"netflix.com", "netflix.net", "nflxext.com", "nflximg.com", "nflximg.net", "nflxso.net", "nflxvideo.net"}},
+	{Name: "Disney+", Domains: []string{"disneyplus.com", "disney-plus.net", "dssott.com", "bamgrid.com"}},
+	{Name: "OpenAI / ChatGPT", Domains: []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com"}},
+	{Name: "Google", Domains: []string{"google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "ggpht.com", "gmail.com"}},
+	{Name: "GitHub", Domains: []string{"github.com", "githubusercontent.com", "githubassets.com", "ghcr.io"}},
+}
+
 func routeRuleSets(mode string) []any {
 	if store.NormalizeMode(mode) != store.ModeRule {
 		return []any{}
@@ -303,8 +334,10 @@ func proxyDetour(final string) string {
 }
 
 func pickDefault(selected string, tags []string) string {
-	if selected == "auto" || selected == "" {
-		return "auto"
+	// sing-box 没有 load-balance 出站，负载均衡策略落到「自动优选」；
+	// 要真正轮询请切 mihomo（那边有 type: load-balance）。
+	if selected == "" || selected == store.SelectedAuto || selected == store.SelectedBalance {
+		return store.SelectedAuto
 	}
 	for _, t := range tags {
 		if t == selected {

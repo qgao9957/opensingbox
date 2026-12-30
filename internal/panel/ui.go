@@ -274,6 +274,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
           <span class="right"><a class="btn ghost" href="/ui/" target="_blank" rel="noreferrer">打开 zashboard</a></span></h2>
         <div class="grid">
           <div class="kv"><span>当前策略</span><b id="ov-policy">-</b></div>
+          <div class="kv"><span>分流识别</span><b id="ov-groups" style="font-size:13px">-</b></div>
           <div class="kv"><span>TUN 接口</span><b id="ov-tun">opensingbox0</b></div>
           <div class="kv"><span>本机代理入口</span><b style="font-size:14px">127.0.0.1:7890</b></div>
           <div class="kv"><span>订阅更新</span><b style="font-size:13px" id="ov-subtime">-</b></div>
@@ -346,13 +347,17 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
       <div class="card">
         <h2>节点列表 <span class="tag" id="nodes-count">0</span>
           <span class="right">
-            <select class="i" id="node-select" style="width:190px"><option value="auto">自动优选（auto）</option></select>
+            <select class="i" id="node-select" style="width:200px"><option value="auto">自动优选（auto）</option></select>
             <button class="btn primary" id="node-apply">切换</button>
+            <button class="btn" id="lat-tcp">测速</button>
+            <button class="btn" id="lat-real">真连接测速</button>
           </span></h2>
-        <table><thead><tr><th style="width:26px"></th><th>名称</th><th>协议</th><th>服务器</th></tr></thead>
+        <table><thead><tr><th style="width:26px"></th><th>名称</th><th>协议</th><th>服务器</th><th style="width:74px">TCP</th><th style="width:74px">真连</th></tr></thead>
         <tbody id="node-body"></tbody></table>
         <p class="hint" id="node-empty" style="display:none;margin:10px 0 0">还没有节点，先去「订阅」导入。</p>
         <p class="hint" style="margin:10px 0 0">绿点表示当前策略组正在使用该节点；切换优先走 Clash API 热切换，不重启内核。标「需 mihomo/cronet」的是 naive 节点：mihomo 要 1.19.36 以上（旧版会整个内核起不来），sing-box 要换成带 cronet 库的构建。</p>
+        <p class="hint" style="margin:6px 0 0"><b>测速</b>：TCP = 只握手测连通性，不占流量；真连 = 经内核真发一次请求（只有当前内核在跑时才有数）。带「优选池」标记的节点是负载均衡组里的成员——选「负载均衡（balance）」后会在池子里按连接轮询，不会一直压在一个节点上（sing-box 没有 load-balance 出站，它那边按自动优选走）。</p>
+        <div id="traffic-box" style="margin-top:12px"></div>
       </div>
     </section>
 
@@ -510,9 +515,13 @@ async function loadStatus(){
   $('#ov-port').textContent=s.panel_port;
   $('#ov-init').textContent=s.init||'-';
   $('#ov-badge').textContent=s.running?'内核运行中':'内核已停止';
-  $('#ov-policy').textContent=s.selected||'auto';
+  const pol=s.selected||'auto';
+  const polName=pol==='auto'?'自动优选（auto）':(pol==='balance'?'负载均衡（balance）':pol);
+  $('#ov-policy').textContent=polName;
+  const gs=(s.groups||[]).map(g=>g.name).join(' / ');
+  $('#ov-groups').textContent=gs?gs+'（统一走当前策略）':'-';
   $('#ov-subtime').textContent=s.sub_updated||'未更新';
-  $('#ov-selected').textContent='当前选择：'+(s.selected||'auto');
+  $('#ov-selected').textContent='当前选择：'+polName+(pol==='balance'?'（优选池 '+((s.balance_pool)||0)+' 个节点轮询）':'');
   $('#tab-nodes').textContent=s.nodes;
   $('#nav-nodes').textContent=s.nodes;
   $('#nodes-count').textContent=s.nodes;
@@ -613,10 +622,25 @@ async function subsAction(payload){
   return r;
 }
 
+function latCell(ms,err){
+  const td=document.createElement('td');
+  td.className='mono';
+  if(ms>0){
+    td.textContent=ms+' ms';
+    td.style.color=ms<200?'#0a8f3c':(ms<500?'#b8860b':'#c0392b');
+  }else if(err){
+    td.textContent='超时';
+    td.style.color='#c0392b';
+  }else{
+    td.textContent='—';td.style.color='#999';
+  }
+  return td;
+}
+
 async function loadNodes(){
   const d=await api('/api/nodes');
   const sel=$('#node-select');
-  sel.innerHTML='<option value="auto">自动优选（auto）</option>';
+  sel.innerHTML='<option value="auto">自动优选（auto）</option><option value="balance">负载均衡（balance）</option>';
   const tb=$('#node-body');tb.innerHTML='';
   d.nodes.forEach(n=>{
     const o=document.createElement('option');o.value=n.tag;o.textContent=n.tag+(n.usable===false?'（需 mihomo/cronet）':'');if(n.selected)o.selected=true;sel.appendChild(o);
@@ -629,12 +653,17 @@ async function loadNodes(){
     if(n.usable===false){
       const w=document.createElement('span');w.className='tag';w.textContent='需 mihomo 或 cronet';nm.appendChild(w);
     }
+    if(n.pool){
+      const w=document.createElement('span');w.className='tag';w.textContent='优选池';nm.appendChild(w);
+    }
     const td1=document.createElement('td');td1.appendChild(nm);
     const td2=document.createElement('td');td2.className='mono';td2.textContent=n.type;
     const td3=document.createElement('td');td3.className='mono';td3.textContent=n.server;
-    tr.append(td0,td1,td2,td3);tb.appendChild(tr);
+    tr.append(td0,td1,td2,td3,latCell(n.tcp||0,n.lat_err),latCell(n.real||0,n.lat_err));tb.appendChild(tr);
   });
   if(d.selected==='auto'||!d.selected)sel.value='auto';
+  else sel.value=d.selected;
+  renderTraffic(d.groups||[]);
   $('#node-empty').style.display=d.nodes.length?'none':'block';
   $('#nodes-count').textContent=d.nodes.length;
   $('#tab-nodes').textContent=d.nodes.length;
@@ -717,9 +746,30 @@ $('#sub-paste').onclick=async()=>{
 $('#node-apply').onclick=async()=>{
   const tag=$('#node-select').value;
   const r=await api('/api/nodes/select',{method:'POST',body:JSON.stringify({tag})});
-  toast('已切换到 '+tag+(r.live?'（热切换）':'（已重启内核）'));
+  if(r.warn){toast(r.warn,true)}else{toast('已切换到 '+tag+(r.live?'（热切换）':'（已重启内核）'))}
   loadNodes().catch(()=>{});loadStatus().catch(()=>{});
 };
+
+/* 测速：tcp 只握手，real 经内核真发请求 */
+async function runLatency(mode,btn){
+  const old=btn.textContent;btn.disabled=true;btn.textContent='测速中…';
+  try{
+    const r=await api('/api/latency',{method:'POST',body:JSON.stringify({mode})});
+    toast((mode==='tcp'?'TCP 测速':'真连接测速')+'完成：'+r.ok+' 个通 / '+r.fail+' 个没通');
+  }catch(e){}
+  btn.disabled=false;btn.textContent=old;
+  await loadNodes();
+}
+$('#lat-tcp').onclick=()=>runLatency('tcp',$('#lat-tcp'));
+$('#lat-real').onclick=()=>runLatency('real',$('#lat-real'));
+
+/* 分流识别：显示内置按类别分流的流量，统一走当前代理策略 */
+function renderTraffic(groups){
+  const box=$('#traffic-box');if(!box)return;
+  if(!groups.length){box.innerHTML='';return}
+  const tags=groups.map(g=>'<span class="tag" style="margin:0 6px 6px 0">'+g.name+'</span>').join('');
+  box.innerHTML='<div class="hint" style="margin:0 0 6px"><b>流量识别分流</b>（这几类会单独识别，统一走当前代理策略；其余按规则/国内直连判定）</div>'+tags;
+}
 const linesOf=id=>$(id).value.split('\n').map(x=>x.trim()).filter(Boolean);
 $('#lists-save').onclick=async()=>{
   const r=await api('/api/settings',{method:'PUT',body:JSON.stringify({

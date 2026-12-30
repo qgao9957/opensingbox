@@ -194,6 +194,16 @@ type Node struct {
 	Outbound map[string]any `json:"outbound"`
 }
 
+// SelectedAuto / SelectedBalance 是两个特殊策略：自动优选、负载均衡。
+const (
+	SelectedAuto    = "auto"
+	SelectedBalance = "balance"
+
+	// DefaultBalancePool 是负载均衡组默认参与的节点数：只在最快的几个里轮询，
+	// 比把全池子（几十上百个）都塞进去稳，切换也不会跳到不可用的节点上。
+	DefaultBalancePool = 5
+)
+
 // NodeTypeNaive 是 naive 节点的规范类型名。
 const NodeTypeNaive = "naive"
 
@@ -386,6 +396,7 @@ type Settings struct {
 	SubToken     string      `json:"sub_token"`
 	SubUpdated   string      `json:"sub_updated"`
 	Selected     string      `json:"selected"`
+	BalancePool  int         `json:"balance_pool"` // 负载均衡组里参与轮询的节点数（按测速取最快的 N 个）
 	Nodes        []Node      `json:"nodes"`
 	DNS          DNS         `json:"dns"`
 	TUN          TUN         `json:"tun"`

@@ -2,6 +2,22 @@
 
 ## 未发布
 
+- **节点测速 + 延迟显示**：节点页新增「测速」与「真连接测速」两个按钮，列表多出 TCP / 真连两列。
+  TCP 只做握手、不占流量；真连走内核 Clash API 的 `/proxies/<tag>/delay`，反映节点实际能不能用。
+  结果落盘到 `data/latency.json`，重启不丢；接口是 `GET/POST /api/latency`。
+
+- **节点大池子**：多个订阅的节点本来就合并在同一个列表里，现在列表上会标出哪些节点进了「优选池」，
+  切换、测速、分流都在这个池子里进行，不再按订阅分家。
+
+- **负载均衡（balance）**：策略下拉多一个「负载均衡（balance）」。mihomo 下渲染成
+  `type: load-balance` + `strategy: round-robin`，成员是测速最快的 5 个（`balance_pool` 可调），
+  所有代理规则默认打到这个组，按连接轮流换节点，不会一直压在同一个节点上。
+  sing-box 没有 load-balance 出站，那边等价于「自动优选」，面板会明确提示要轮询就切 mihomo。
+
+- **按类别识别分流**：内置 YouTube / Telegram / Netflix / Disney+ / OpenAI-ChatGPT / Google / GitHub
+  七类域名与 IP 段，规则模式下在「国内直连」之前显式匹配并走当前代理策略（Telegram 的
+  `149.154.160.0/20` 这类 IP 段不会再被误判成国内直连）。概览页与节点页会列出识别到的类别。
+
 - 订阅导入与节点渲染支持 anytls：sing-box JSON / Clash YAML / `anytls://` 分享链接三条入口都认，
   两个内核都能用（sing-box 1.14 原生支持；mihomo 渲染成 `type: anytls` + `reality-opts`），
   对外订阅也会把 anytls 节点编回链接。

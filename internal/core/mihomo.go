@@ -87,7 +87,7 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	if len(names) > 0 {
 		root = append(root,
 			kv("proxies", proxies),
-			kv("proxy-groups", proxyGroups(names, s.Selected)),
+			kv("proxy-groups", proxyGroups(names, s.Selected, balanceMembers(names, s))),
 		)
 	} else {
 		root = append(root, kv("proxies", []any{}))
@@ -97,6 +97,11 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	forceProxy := "DIRECT"
 	if len(names) > 0 {
 		forceProxy = "proxy"
+	}
+	// 选了负载均衡，所有「该走代理」的规则直接打到 balance 组，
+	// 不然默认还是 proxy 组里那个固定节点，等于没轮询。
+	if len(names) > 0 && s.Selected == store.SelectedBalance {
+		forceProxy = "balance"
 	}
 	rules := []any{}
 	if store.NormalizeMode(s.Mode) != store.ModeDirect && !lists.Empty() {
@@ -144,8 +149,18 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		rules = append(rules, "MATCH,DIRECT")
 	default:
 		rules = append(rules, "GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT")
+		// 按类别识别分流，国内直连规则之后、兜底之前：
+		// YouTube / Telegram / Netflix 这些明确走代理组（不会因为 IP 段被判成国内直连）。
 		if len(names) > 0 {
-			rules = append(rules, "MATCH,proxy")
+			for _, g := range TrafficGroups {
+				for _, d := range g.Domains {
+					rules = append(rules, "DOMAIN-SUFFIX,"+d+","+forceProxy)
+				}
+				for _, c := range g.CIDRs {
+					rules = append(rules, "IP-CIDR,"+c+","+forceProxy+",no-resolve")
+				}
+			}
+			rules = append(rules, "MATCH,"+forceProxy)
 		} else {
 			rules = append(rules, "MATCH,DIRECT")
 		}
@@ -205,7 +220,7 @@ func domainPolicyKey(list []string) string {
 	return strings.Join(keys, ",")
 }
 
-func proxyGroups(names []string, selected string) []any {
+func proxyGroups(names []string, selected string, pool []string) []any {
 	members := make([]any, 0, len(names)+1)
 	picked := ""
 	if selected != "" && selected != "auto" && containsStr(names, selected) {
@@ -222,7 +237,15 @@ func proxyGroups(names []string, selected string) []any {
 	for _, n := range names {
 		auto = append(auto, n)
 	}
-	return []any{
+	// 负载均衡组：只在测速最快的那几个里轮询，避免每几个包就跳到一个不可用的节点上。
+	bal := make([]any, 0, len(pool))
+	for _, t := range pool {
+		bal = append(bal, t)
+	}
+	if len(bal) > 0 && len(bal) < len(names) {
+		members = append(members, "balance")
+	}
+	groups := []any{
 		omap{
 			kv("name", "proxy"),
 			kv("type", "select"),
@@ -238,6 +261,31 @@ func proxyGroups(names []string, selected string) []any {
 			kv("lazy", true),
 		},
 	}
+	if len(bal) > 0 {
+		// round-robin：按连接轮流换节点，不会一直压在同一个节点上。
+		groups = append(groups, omap{
+			kv("name", "balance"),
+			kv("type", "load-balance"),
+			kv("proxies", bal),
+			kv("strategy", "round-robin"),
+			kv("url", "https://www.gstatic.com/generate_204"),
+			kv("interval", 300),
+		})
+	}
+	return groups
+}
+
+// balanceMembers 取负载均衡组的成员：有测速结果就取最快的 N 个，没测过就全用。
+func balanceMembers(names []string, s *store.Settings) []string {
+	n := s.BalancePool
+	if n <= 0 {
+		n = store.DefaultBalancePool
+	}
+	fast := store.Fastest(names, n)
+	if len(fast) == 0 {
+		return names
+	}
+	return fast
 }
 
 // RenderMihomo 生成 mihomo 的 YAML 文本。

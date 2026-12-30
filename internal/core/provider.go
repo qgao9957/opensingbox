@@ -12,7 +12,7 @@ func RenderClashProvider(s *store.Settings) ([]byte, []string, error) {
 	proxies, names, skipped := mihomoProxies(s)
 	root := omap{kv("proxies", proxies)}
 	if len(names) > 0 {
-		root = append(root, kv("proxy-groups", proxyGroups(names, s.Selected)))
+		root = append(root, kv("proxy-groups", proxyGroups(names, s.Selected, balanceMembers(names, s))))
 	}
 	return encodeYAML(root), skipped, nil
 }

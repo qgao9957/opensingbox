@@ -89,6 +89,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/sub/", sv.handleSubFeed)
 	mux.HandleFunc("/api/nodes", sv.auth(sv.handleNodes))
 	mux.HandleFunc("/api/nodes/select", sv.auth(sv.handleSelect))
+	mux.HandleFunc("/api/latency", sv.auth(sv.handleLatency))
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
 	mux.HandleFunc("/api/logs", sv.auth(sv.handleLogs))
 	mux.HandleFunc("/api/core/", sv.auth(sv.handleCore))
@@ -249,6 +250,8 @@ func (sv *Server) status() map[string]any {
 		"sub_url":      s.SubURL,
 		"sub_updated":  s.SubUpdated,
 		"selected":     s.Selected,
+		"groups":       trafficGroupsJSON(),
+		"balance_pool": len(balancePool(s)),
 		"init":         svc.Kind(),
 		"root":         store.Root(),
 		"version":      Version,
@@ -790,12 +793,20 @@ func nodeUsable(kind string, n store.Node) bool {
 func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
 	kind := store.NormalizeCore(s.Core)
+	lat := store.LoadLatency()
+	pool := map[string]bool{}
+	for _, t := range balancePool(s) {
+		pool[t] = true
+	}
 	list := make([]map[string]any, 0, len(s.Nodes))
 	for _, n := range s.Nodes {
+		l := lat[n.Tag]
 		item := map[string]any{
 			"tag": n.Tag, "type": n.Type, "server": n.Server,
 			"selected": n.Tag == s.Selected,
 			"usable":   nodeUsable(kind, n),
+			"tcp":      l.TCP, "real": l.Real, "lat_at": l.At, "lat_err": l.Err,
+			"pool": pool[n.Tag],
 		}
 		if n.NeedsMihomo() {
 			item["requires"] = "naive"
@@ -805,7 +816,11 @@ func (sv *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(list, func(i, j int) bool {
 		return list[i]["tag"].(string) < list[j]["tag"].(string)
 	})
-	writeJSON(w, 200, map[string]any{"nodes": list, "selected": s.Selected, "count": len(list), "core": kind})
+	writeJSON(w, 200, map[string]any{
+		"nodes": list, "selected": s.Selected, "count": len(list), "core": kind,
+		"balance_pool": len(pool),
+		"groups":       trafficGroupsJSON(),
+	})
 }
 
 func (sv *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
@@ -820,9 +835,41 @@ func (sv *Server) handleSelect(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
 		return
 	}
+	// 先从磁盘重读一遍：CLI（比如 opensingbox core use mihomo）可能刚改过设置，
+	// 用内存里的旧副本保存会把那次改动悄悄覆盖掉。
+	_ = sv.reload()
 	s := sv.settings()
 	if req.Tag == "" {
 		writeJSON(w, 400, map[string]any{"error": "缺少节点名"})
+		return
+	}
+	kind := store.NormalizeCore(s.Core)
+	switch req.Tag {
+	case store.SelectedAuto, store.SelectedBalance:
+		// 策略组切换：auto = 自动优选，balance = 负载均衡。
+		// sing-box 没有 load-balance 出站，balance 在它那边等价于 auto。
+		if req.Tag == store.SelectedBalance && kind != store.CoreMihomo {
+			s.Selected = store.SelectedBalance
+			if err := s.Save(); err != nil {
+				writeJSON(w, 500, map[string]any{"error": err.Error()})
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "live": false, "warn": "已切到负载均衡；sing-box 没有 load-balance 出站，实际按自动优选走，要轮询请切 mihomo 内核"})
+			return
+		}
+		live := clashPut("/proxies/proxy", map[string]any{"name": req.Tag}) == nil
+		s.Selected = req.Tag
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		if !live {
+			if err := sv.applyCore(); err != nil {
+				writeJSON(w, 200, map[string]any{"ok": true, "live": false, "warn": "选择已保存，但立即生效失败：" + err.Error()})
+				return
+			}
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "live": live})
 		return
 	}
 	// 先在运行中的内核里就地切换（不重启、不断连接），失败再落到配置文件
