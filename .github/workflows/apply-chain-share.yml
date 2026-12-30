@@ -1,0 +1,74 @@
+name: apply-chain-share
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-chain-share.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-chain-share
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 下载并解出补丁
+        run: |
+          set -e
+          curl -sfL --retry 3 --retry-delay 2 "https://aka.doubaocdn.com/s/V3SeHVy6ih" -o /tmp/p.xz
+          echo "d26c49ac7b44d3bb85e46fbcea82263d32746ff7bb82912edc303633e0bfb1fd  /tmp/p.xz" | sha256sum -c -
+          xz -dc /tmp/p.xz > /tmp/p.patch
+          echo "218467710056bf31cbf72fe259378e2cecd4f9e71ecb0299472f277f957eb004  /tmp/p.patch" | sha256sum -c -
+
+      - name: 打补丁（已打过则跳过）
+        id: apply
+        run: |
+          set -e
+          if ! git apply --check -p1 /tmp/p.patch 2>/tmp/err; then
+            echo "补丁已应用或基线不同："
+            cat /tmp/err
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git apply -p1 /tmp/p.patch
+          echo "skip=0" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v5
+        if: steps.apply.outputs.skip == '0'
+        with:
+          go-version: '1.23'
+
+      - name: 校验与测试
+        if: steps.apply.outputs.skip == '0'
+        run: |
+          set -e
+          test -z "$(gofmt -l cmd internal)" || { echo "gofmt 未通过："; gofmt -l cmd internal; exit 1; }
+          go build ./...
+          go vet ./internal/...
+          go test ./internal/... -count=1
+
+      - name: 提交并推送
+        if: steps.apply.outputs.skip == '0'
+        run: |
+          set -e
+          git config user.name "opensingbox-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(panel): 设置→链式代理 + 设置→共享网络
+
+- 新增 internal/store/chain.go：Chain（前置→落地，🔗 前缀 tag、去重/限 20 条）与 Share（局域网共享端口/账号密码，避开 7890 与面板端口）
+- 新增 internal/core/chain.go：在 sing-box（detour）与 mihomo（dialer-proxy）两侧生成链路出站，另生成共享入口（mixed 0.0.0.0，可带认证）；ChainInfos 逐条给出未生效原因
+- 新增 internal/panel/v2_chain.go 与 /api/v2/chain、/api/v2/share：增删改、启停、共享开关/端口/认证/随机密码，改动后立即重建配置并重载内核
+- 面板新增「设置 → 链式代理」「设置 → 共享网络」两个页签，含连接信息复制与一键导入 Clash
+- 导出/导入设置带上 chains 与 share；补 4 个配置生成单测"
+          git push origin HEAD:main
