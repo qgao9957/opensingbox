@@ -104,3 +104,41 @@ func TestDNSServerParsing(t *testing.T) {
 		t.Errorf("代理 DNS 应带 detour=proxy：%v", obj)
 	}
 }
+
+// sing-box 的 naive 出站不认 tls.alpn / tls.utls，带上就 FATAL。
+// 订阅里带过来的（http2://...?alp=..、机场 JSON 的 utls.fingerprint）必须被剔掉。
+func TestStripNaiveUnsupportedTLS(t *testing.T) {
+	obj := map[string]any{
+		"type": "naive", "server": "n.example.com", "server_port": 15744,
+		"username": "u", "password": "p",
+		"tls": map[string]any{
+			"enabled":     true,
+			"server_name": "n.example.com",
+			"alpn":        []string{"h2", "http/1.1"},
+			"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+		},
+	}
+	stripNaiveUnsupportedTLS(obj)
+	tls, _ := obj["tls"].(map[string]any)
+	if tls["alpn"] != nil {
+		t.Errorf("naive 出站不该带 alpn：%v", tls["alpn"])
+	}
+	if tls["utls"] != nil {
+		t.Errorf("naive 出站不该带 utls：%v", tls["utls"])
+	}
+	if tls["server_name"] != "n.example.com" || tls["enabled"] != true {
+		t.Errorf("其他 tls 字段被误删：%v", tls)
+	}
+
+	// 别名类型（http2）同样要处理；别的协议不能动
+	obj2 := map[string]any{"type": "http2", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}}}
+	stripNaiveUnsupportedTLS(obj2)
+	if obj2["tls"].(map[string]any)["alpn"] != nil {
+		t.Error("http2 别名没被当成 naive 处理")
+	}
+	obj3 := map[string]any{"type": "trojan", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}}}
+	stripNaiveUnsupportedTLS(obj3)
+	if obj3["tls"].(map[string]any)["alpn"] == nil {
+		t.Error("trojan 的 alpn 被误删了")
+	}
+}

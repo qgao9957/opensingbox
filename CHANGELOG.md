@@ -2,6 +2,11 @@
 
 ## 未发布
 
+- 修 sing-box 下 naive 节点的配置校验失败：`alpn is not supported on naive outbound`
+  / `uTLS is not supported on naive outbound`。naive 出站固定走 HTTP/2，渲染 sing-box 配置时
+  自动剔掉 `tls.alpn` 与 `tls.utls`（订阅里的 `?alp=`、机场 JSON 里的 `utls.fingerprint`、
+  以及旧配置里已经存下的都算），面板里照旧显示，mihomo 侧不受影响。
+
 - naive 链接补上「账号段被整段 base64」的写法：`http2://<base64(user:pass@host:port)>?alp=<h2/1.1&padding=1&peer=host&tfo=0#name`
   （146.gqqt 这类免费节点站导出的就是这个格式，以前一律报「地址无效」）。现在会按 base64 解出账号与地址，
   两层 base64、整条 URL 被编码、只编码 userinfo、账号放在查询参数里这几种也都认；

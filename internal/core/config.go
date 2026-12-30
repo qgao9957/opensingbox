@@ -26,6 +26,31 @@ var RuleSet = struct {
 
 // Build 生成完整的 sing-box 配置。
 // naive 节点只在当前 sing-box 真能跑时写进去（NaiveSupported）：官方 Linux 包缺 cronet 库，写进去是内核 FATAL 退出。
+// stripNaiveUnsupportedTLS 去掉 naive 出站里 sing-box 不认的 tls 字段。
+// sing-box 的 naive 出站带了 tls.alpn 或 tls.utls 会直接报 FATAL：
+//
+//	alpn is not supported on naive outbound
+//	uTLS is not supported on naive outbound
+//
+// naive 固定走 HTTP/2，这两项留着也没用。来自订阅（http2://...?alp=、机场 JSON 里的
+// utls.fingerprint）和旧配置里已经存下的都会在这里被剔掉；只改输出，不动 store 里的原始节点。
+func stripNaiveUnsupportedTLS(obj map[string]any) {
+	if t, ok := obj["type"].(string); !ok || store.NormalizeNodeType(t) != store.NodeTypeNaive {
+		return
+	}
+	tls, ok := obj["tls"].(map[string]any)
+	if !ok || (tls["alpn"] == nil && tls["utls"] == nil) {
+		return
+	}
+	clean := make(map[string]any, len(tls))
+	for k, v := range tls {
+		clean[k] = v
+	}
+	delete(clean, "alpn")
+	delete(clean, "utls")
+	obj["tls"] = clean
+}
+
 func Build(s *store.Settings) (map[string]any, error) {
 	nodes := make([]any, 0, len(s.Nodes))
 	nodeTags := make([]string, 0, len(s.Nodes))
@@ -41,6 +66,7 @@ func Build(s *store.Settings) (map[string]any, error) {
 		if t, ok := obj["type"].(string); ok {
 			obj["type"] = store.NormalizeNodeType(t)
 		}
+		stripNaiveUnsupportedTLS(obj)
 		obj["tag"] = n.Tag
 		nodes = append(nodes, obj)
 		nodeTags = append(nodeTags, n.Tag)
