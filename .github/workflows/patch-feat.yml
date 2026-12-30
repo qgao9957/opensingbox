@@ -1,0 +1,53 @@
+name: patch-feat
+
+# 一次性补丁：节点测速（TCP / 真连）+ 延迟显示、节点大池子、负载均衡组（balance）、按类别分流。
+# 补丁体是 gzip+base64（.patch.gz.b64），这里解出来再 git apply。跑完可以删掉这个 workflow。
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/patch-feat.yml
+      - .github/patches/feat-latency-lb.patch.gz.b64
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: patch-feat
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 打补丁
+        run: |
+          base64 -d .github/patches/feat-latency-lb.patch.gz.b64 | gunzip > /tmp/feat.patch
+          git apply -p1 --verbose /tmp/feat.patch
+      - name: 看看改了什么
+        run: git --no-pager diff --stat
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+      - name: 编译与测试
+        run: |
+          test -z "$(gofmt -l internal/)" || (gofmt -l internal/; exit 1)
+          go build ./...
+          go vet ./...
+          go test ./internal/... -count=1
+      - name: 提交并推送
+        run: |
+          if git diff --quiet; then
+            echo "没有需要修改的地方，跳过"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A internal CHANGELOG.md
+          git commit -m "面板：节点测速（TCP/真连）+ 延迟显示、节点大池子、负载均衡组 balance、按类别分流（YouTube/Telegram/Netflix…）"
+          git push
