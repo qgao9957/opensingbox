@@ -455,20 +455,53 @@ func parseNaive(link, scheme string) (store.Node, error) {
 	if err != nil {
 		return store.Node{}, err
 	}
+	// 有的客户端会把 userinfo@host:port 整段（甚至两层）base64 掉：
+	//   http2://<base64>?alp=h2%2F1.1&padding=1&peer=host&tfo=0#name
+	// 也有只把 userinfo 做 base64 的（ss 那种写法）。
+	user, hostport, extra := unpackNaiveAuth(user, hostport)
+	for k, vs := range extra {
+		if q.Get(k) == "" {
+			for _, v := range vs {
+				q.Add(k, v)
+			}
+		}
+	}
+
 	host, port, err := splitHostPort(hostport)
 	if err != nil {
-		return store.Node{}, err
+		// naive 默认走 443，链接里省掉端口时按 443 处理
+		if h := strings.TrimSpace(hostport); h != "" && !strings.Contains(h, ":") {
+			host, port, err = h, 443, nil
+		} else {
+			return store.Node{}, fmt.Errorf("%s 链接地址段无法解析：%s", scheme, hostport)
+		}
 	}
-	creds := strings.SplitN(user, ":", 2)
-	if len(creds) != 2 || creds[0] == "" {
+
+	username, password := "", ""
+	if creds := strings.SplitN(user, ":", 2); len(creds) == 2 && creds[0] != "" {
+		username, password = creds[0], creds[1]
+	}
+	if username == "" {
+		// 少数订阅把账号直接放进查询参数
+		username, password = q.Get("username"), q.Get("password")
+	}
+	if username == "" {
 		return store.Node{}, fmt.Errorf("%s 链接缺少用户名或密码（naive 必须要账号密码）", scheme)
 	}
-	username, password := creds[0], creds[1]
 	if v, e := url.PathUnescape(username); e == nil {
 		username = v
 	}
 	if v, e := url.PathUnescape(password); e == nil {
 		password = v
+	}
+
+	tls := map[string]any{
+		"enabled":     true,
+		"server_name": firstNonEmpty(q.Get("sni"), q.Get("servername"), q.Get("peer"), host),
+		"insecure":    isTrue(q.Get("insecure")) || isTrue(q.Get("allowInsecure")) || isTrue(q.Get("allow_insecure")),
+	}
+	if alpn := naiveALPN(firstNonEmpty(q.Get("alpn"), q.Get("alp"))); len(alpn) > 0 {
+		tls["alpn"] = alpn
 	}
 	out := map[string]any{
 		"type":        "naive",
@@ -476,13 +509,126 @@ func parseNaive(link, scheme string) (store.Node, error) {
 		"server_port": port,
 		"username":    username,
 		"password":    password,
-		"tls": map[string]any{
-			"enabled":     true,
-			"server_name": orDefault(q.Get("sni"), host),
-			"insecure":    isTrue(q.Get("insecure")) || isTrue(q.Get("allowInsecure")),
-		},
+		"tls":         tls,
 	}
 	return store.Node{Tag: firstName(name, host, port), Type: "naive", Server: host, Outbound: out}, nil
+}
+
+// unpackNaiveAuth 处理 naive 链接里被 base64 过的账号段，兼容三种写法：
+//
+//	http2://<base64(user:pass@host:port)>?padding=1&peer=host&tfo=0#name
+//	http2://<两层 base64>#name
+//	http2://<base64(user:pass)>@host:port#name
+//
+// 解出来的查询串会一并带回（有的客户端把它一起编进了 base64）。
+func unpackNaiveAuth(user, hostport string) (string, string, url.Values) {
+	var extra url.Values
+	for i := 0; i < 3; i++ {
+		if strings.Contains(hostport, "@") {
+			if user == "" {
+				j := strings.LastIndex(hostport, "@")
+				user, hostport = hostport[:j], hostport[j+1:]
+			}
+			break
+		}
+		dec, ok := b64Plain(hostport)
+		if !ok {
+			break
+		}
+		if k := strings.Index(dec, "://"); k >= 0 {
+			dec = dec[k+3:]
+		}
+		if k := strings.Index(dec, "?"); k >= 0 {
+			if v, e := url.ParseQuery(dec[k+1:]); e == nil && extra == nil {
+				extra = v
+			}
+			dec = dec[:k]
+		}
+		if j := strings.LastIndex(dec, "@"); j >= 0 {
+			user, hostport = dec[:j], dec[j+1:]
+			break
+		}
+		if !isB64Token(dec) {
+			break
+		}
+		hostport = dec
+	}
+	if k := strings.Index(hostport, "?"); k >= 0 {
+		hostport = hostport[:k]
+	}
+	if user != "" && !strings.Contains(user, ":") {
+		if dec, ok := b64Plain(user); ok && strings.Contains(dec, ":") {
+			user = dec
+		}
+	}
+	return user, hostport, extra
+}
+
+// b64Plain 解码 base64（标准 / URL 安全、带不带填充都试），只有解出可打印 ASCII 才算数。
+func b64Plain(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", false
+	}
+	b, ok := decodeB64(s)
+	if !ok {
+		return "", false
+	}
+	for _, r := range string(b) {
+		if r < 32 || r > 126 {
+			return "", false
+		}
+	}
+	return string(b), true
+}
+
+// isB64Token 判断字符串是否像 base64 文本（用来决定要不要再解一层）。
+func isB64Token(s string) bool {
+	if len(s) < 8 || len(s)%4 == 1 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+		case r == '+', r == '/', r == '=', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// naiveALPN 解析 alpn 参数，兼容 "h2,http/1.1"、"h2/1.1"、"<h2/1.1" 这些写法。
+func naiveALPN(v string) []string {
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(v, "<")
+	if v == "" {
+		return nil
+	}
+	out := make([]string, 0, 2)
+	for _, p := range strings.FieldsFunc(v, func(r rune) bool {
+		switch r {
+		case ',', '/', ';', ' ', '|':
+			return true
+		}
+		return false
+	}) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		switch strings.ToLower(p) {
+		case "h2":
+			out = append(out, "h2")
+		case "1", "1.1", "http":
+			out = append(out, "http/1.1")
+		default:
+			if strings.Contains(p, "/") {
+				out = append(out, strings.ToLower(p))
+			}
+		}
+	}
+	return out
 }
 
 // transport 把 net 类型转成 sing-box 的 transport 对象。

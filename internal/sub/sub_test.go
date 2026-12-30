@@ -159,3 +159,55 @@ func TestParseNaiveAliasWithoutAuth(t *testing.T) {
 		t.Fatal("应当报错并提示缺少用户名或密码")
 	}
 }
+
+// 146.gqqt 这类站点导出的 naive 链接会把 user:pass@host:port 整段 base64 掉
+// （http2://<b64>?alp=<h2/1.1&padding=1&peer=host&tfo=0#name），以前会被当成「地址无效」。
+func TestParseNaiveBase64Authority(t *testing.T) {
+	auth := "u:secret@n.example.com:157447"
+	one := base64.RawURLEncoding.EncodeToString([]byte(auth))
+	two := base64.StdEncoding.EncodeToString([]byte(one))
+	userB64 := base64.StdEncoding.EncodeToString([]byte("u:secret"))
+
+	cases := []struct {
+		link string
+		port int
+	}{
+		{"http2://" + one + "?alp=%3Ch2%2F1.1&padding=1&peer=n.example.com&tfo=0#B1", 157447},
+		{"http2://" + two + "#B2", 157447},
+		{"naive+https://" + userB64 + "@n.example.com:157447#B3", 157447},
+		{"http2://n.example.com:157447?username=u&password=secret#B4", 157447},
+		{"http2://" + base64.StdEncoding.EncodeToString([]byte("naive+https://u:secret@n.example.com:443")) + "#B5", 443},
+		{"http2://" + base64.RawURLEncoding.EncodeToString([]byte("u:secret@n.example.com")) + "?peer=n.example.com#B6", 443},
+	}
+	for _, c := range cases {
+		link := c.link
+		res := Parse(link)
+		if len(res.Nodes) != 1 {
+			t.Fatalf("%s 没解析出来：跳过 %d，错误 %v", link, res.Skipped, res.Errs)
+		}
+		n := res.Nodes[0]
+		if n.Type != "naive" || n.Outbound["type"] != "naive" {
+			t.Errorf("%s 类型不对：%s / %v", link, n.Type, n.Outbound["type"])
+		}
+		if n.Server != "n.example.com" || n.Outbound["server_port"] != c.port {
+			t.Errorf("%s 地址端口不对：%s:%v", link, n.Server, n.Outbound["server_port"])
+		}
+		if n.Outbound["username"] != "u" || n.Outbound["password"] != "secret" {
+			t.Errorf("%s 账号密码不对：%v / %v", link, n.Outbound["username"], n.Outbound["password"])
+		}
+	}
+
+	// 带 alp / peer 的那条要落到 tls 上
+	res := Parse("http2://" + one + "?alp=%3Ch2%2F1.1&peer=peer.example.com#B5")
+	tls, ok := res.Nodes[0].Outbound["tls"].(map[string]any)
+	if !ok {
+		t.Fatal("没有 tls 对象")
+	}
+	if tls["server_name"] != "peer.example.com" {
+		t.Errorf("peer 没映射成 server_name：%v", tls["server_name"])
+	}
+	alpn, _ := tls["alpn"].([]string)
+	if len(alpn) != 2 || alpn[0] != "h2" || alpn[1] != "http/1.1" {
+		t.Errorf("alp 解析不对：%v", tls["alpn"])
+	}
+}
