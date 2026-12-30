@@ -391,7 +391,7 @@ function renderSetting(){
  $('topActions').innerHTML='';
  var tab=S.tab.set;
  function T(k,label){return '<button class="tab'+(tab===k?' on':'')+'" data-tk="set" data-tab="'+k+'">'+label+'</button>'}
- var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('dns','DNS')+T('panel','前端面板')+T('core','后端与更新')+'</div>';
+ var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('dns','DNS')+T('panel','前端面板')+T('core','后端设置')+'</div>';
  if(tab==='sub'){
   S.subs=S.subs||{};
   html+='<div class="card" style="margin-bottom:12px"><h3>新增订阅<span class="r">支持 Clash YAML / sing-box JSON / 通用 base64</span></h3>'
@@ -436,23 +436,183 @@ function renderSetting(){
    +'<div class="flex" style="margin-top:10px"><button class="pri" data-act="saveDNS">保存并重启</button></div>'
    +'<div class="hr"></div><div class="mini">TUN 地址 '+esc(((S.settings&&S.settings.tun)||{}).address||'-')+' · 栈 '+esc(((S.settings&&S.settings.tun)||{}).stack||'-')+' · MTU '+esc(((S.settings&&S.settings.tun)||{}).mtu||'-')+'</div></div>';
  } else if(tab==='panel'){
-  loadSettings();
-  html+='<div class="card"><h3>面板</h3><div class="sect">面板名称</div><div class="flex"><input id="pname" type="text" value="'+esc((S.settings&&S.settings.panel_name)||'')+'" style="flex:1"><button data-act="saveName">保存</button></div>'
-   +'<div class="sect">面板端口</div><div class="flex"><input id="pport" type="number" value="'+esc((S.settings&&S.settings.panel_port)||'')+'" style="width:120px"><button data-act="savePort">保存</button><span class="mini">改端口后面板服务会重启，需要重新访问新端口</span></div>'
-   +'<div class="sect">登录密码</div><div class="flex"><input id="pwd" type="password" placeholder="新密码（至少 8 位）" style="flex:1"><button data-act="savePwd">修改</button></div>'
-   +'<div class="hr"></div><div class="mini">旧版单页面板仍在 <a href="/admin/classic">/admin/classic</a>；zashboard 在 <a href="/" target="_blank">/</a></div></div>';
+  loadV2();
+  var u=v2ui(), sites=u.sites||[]; var geo=(S.v2&&S.v2.geo)||{};
+  html+='<div class="card" style="margin-bottom:12px"><h3>通用<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="flex"><span class="sect" style="margin:0;min-width:110px">面板语言</span>'+v2sel('lang',[['zh-CN','简体中文'],['zh-TW','繁體中文'],['en','English']],150)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:110px">面板背景</span>'+v2txt('bg_url',u.bg_url,'图片直链或留空',0)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:110px">全局圆角</span>'
+   +'<button class="sm" data-act="radius" data-d="-1">－</button><b id="radiusVal">'+esc(u.radius||16)+'</b><span class="mini">px</span><button class="sm" data-act="radius" data-d="1">＋</button></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:110px">主题</span>'+v2sel('theme',[['auto','跟随系统'],['dark','深色'],['light','浅色']],150)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:110px">修改密码</span><button class="sm" data-act="goPwd">修改密码</button></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:110px">IP 信息 API</span>'+v2sel('ip_api',[['Net.Coffee','Net.Coffee'],['ip.sb','ip.sb'],['ipinfo.io','ipinfo.io'],['ip-api.com','ip-api.com']],150)+'</div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>布局<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="flex"><span class="sect" style="margin:0;min-width:150px">PC 端代理组列数</span>'+v2sel('pc_cols',[['1','单列'],['2','双列']],120)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">移动端代理组列数</span>'+v2sel('mobile_cols',[['1','单列'],['2','双列']],120)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">左侧栏显示</span>'+v2sel('rail_items',[['hw+net','硬件负载 + 网络状态'],['hw','只显示硬件负载'],['none','不显示']],200)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">隐藏不可用节点</span>'+v2sw('hide_dead',u.hide_dead)+'</div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>检测阈值<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="sect">延时检测（毫秒）</div><div class="flex">'
+   +v2th('delay_th',u.delay_th,['较低','一般','严重'],500)+'</div>'
+   +'<div class="sect">带宽检测（Mbps）</div><div class="flex">'+v2th('bw_th',u.bw_th,['较低','一般','较高'],5)+'</div>'
+   +'<div class="sect">负载检测（%）</div><div class="flex">'+v2th('load_th',u.load_th,['较小','一般'],50)+'</div>'
+   +'<div class="sect">节点评分（分）</div><div class="flex">'+v2th('score_th',u.score_th,['较低','一般'],56)+'</div>'
+   +'<div class="flex" style="margin-top:12px"><span class="sect" style="margin:0">IPv6 测试</span>'+v2sw('ipv6_test',u.ipv6_test)+'</div></div>'
+
+  +'<div class="card"><h3>测试站点<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="mini" style="margin-bottom:8px">自动优选组和代理页的延迟测试用这几个地址；直连站点只给内置直连用。</div>';
+  sites.forEach(function(s,i){
+   html+='<div class="row"><div class="flex" style="flex:1;min-width:220px"><input type="text" data-ui="sites" data-i="'+i+'" data-f="name" value="'+esc(s.name)+'" style="width:110px"><input type="text" data-ui="sites" data-i="'+i+'" data-f="url" value="'+esc(s.url)+'" style="flex:1;min-width:200px"></div>'
+    +'<div class="right"><span class="badge">'+esc(s.key||'')+'</span>'+(s.direct?'<span class="badge y">直连</span>':'')+'</div></div>';
+  });
+  html+='</div>';
  } else {
-  html+='<div class="card" style="margin-bottom:12px"><h3>内核</h3><div class="flex">'
-   +((S.status.cores)||[]).map(function(c){return '<button class="'+(S.status.core===c.name?'pri':'')+'" '+(c.installed?'':'disabled')+' data-act="core" data-core="'+esc(c.name)+'">'+esc(c.name)+(c.installed?'':'（未安装）')+'</button>'}).join('')
-   +'</div><div class="flex" style="margin-top:10px"><button data-act="start">启动</button><button data-act="stop">停止</button><button data-act="restart">重启</button></div>'
-   +'<div class="mini" style="margin-top:8px">sing-box '+esc((S.status.core==='sing-box'?S.status.core_version:''))+' · naive 支持 sing-box='+(S.status.naive_singbox?'是':'否')+' / mihomo='+(S.status.naive_mihomo?'是':'否')+'</div></div>';
-  html+='<div class="card"><h3>更新通道<span class="r"><button class="sm" data-act="updcheck">检查更新</button></span></h3><div id="updbox" class="mini">点“检查更新”查最新版本</div>'
-   +'<div class="flex" style="margin-top:10px"><button data-act="updpanel">更新面板</button><button data-act="updcore">更新内核</button><button data-act="updall" class="pri">一键全部更新</button></div>'
-   +'<div class="hr"></div><div class="mini">当前面板 v'+esc(S.status.version||'')+' · 数据目录 '+esc(S.status.root||'')+'</div></div>';
+  loadV2();
+  var u=v2ui(), geo=(S.v2&&S.v2.geo)||{}, cores=(S.v2&&S.v2.cores)||[], plat=(S.v2&&S.v2.uname)||'';
+  html+='<div class="card" style="margin-bottom:12px"><h3>'+esc((S.status.panel_name||'Open-Box'))+' <span class="badge">v'+esc(S.status.version||'')+'</span>'
+   +'<span class="r"><a class="sm" href="https://github.com/qgao9957/opensingbox" target="_blank">GitHub</a><a class="sm" href="/admin/classic">教程</a></span></h3>'
+   +'<div class="row"><div><div class="name">本机</div><div class="sub">'+esc(plat)+' · '+esc((S.v2&&S.v2.hostname)||'')+'</div></div><div class="right"><span class="badge g">运行中</span></div></div>'
+   +'<div class="flex"><span class="sect" style="margin:0">内核切换</span><select id="coreSel" onchange="pickCore(this.value)">'
+   +cores.map(function(c){return '<option value="'+esc(c.name)+'"'+(c.current?' selected':'')+'>'+esc(c.name)+(c.installed?(' '+esc(c.version||'')):'（未安装）')+'</option>'}).join('')
+   +'</select></div>'
+   +'<div class="hr"></div><div class="kv"><span>GeoSite / GeoIP</span><b>'+esc(geo.site||0)+' 份 / '+esc(geo.ip||0)+' 份</b></div>'
+   +'<div class="kv"><span>数据更新时间</span><b>'+esc(geo.updated||u.geo_updated||'—')+'</b></div>'
+   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="updgeo">更新 Geo 数据</button></div>'
+   +'<div class="hr"></div>'
+   +'<div class="flex"><span class="badge g">内核 运行中</span><span class="badge g">面板 运行中</span><span class="sect" style="margin:0 0 0 12px">开机自启</span>'+v2sw('auto_start',u.auto_start)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><button data-act="start">启动</button><button data-act="stop">停止</button><button data-act="restart">重启</button></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0">自动重启</span>'+v2sw('auto_restart.on',u.auto_restart&&u.auto_restart.on)+'<span class="mini">每</span>'+v2txt('auto_restart.days',(u.auto_restart&&u.auto_restart.days)||1,'',60)+'<span class="mini">天</span>'+v2txt('auto_restart.time',(u.auto_restart&&u.auto_restart.time)||'04:00','04:00',80)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="updcheck">检查更新</button><span class="sect" style="margin:0 0 0 8px">自动更新</span>'+v2sw('auto_update.on',u.auto_update&&u.auto_update.on)+'<span class="mini">每</span>'+v2txt('auto_update.days',(u.auto_update&&u.auto_update.days)||1,'',60)+'<span class="mini">天</span>'+v2txt('auto_update.time',(u.auto_update&&u.auto_update.time)||'04:00','04:00',80)+'</div>'
+   +'<div class="flex" style="margin-top:10px"><button data-act="updpanel">更新面板</button><button data-act="updcore">更新内核</button><button class="pri" data-act="updall">一键全部更新</button></div>'
+   +'<div id="updbox" class="mini" style="margin-top:8px">当前 v'+esc(S.status.version||'')+' · 数据目录 '+esc((S.v2&&S.v2.root)||'')+'</div>'
+   +'<div class="flex" style="margin-top:10px"><button class="pri sm" data-act="saveV2">保存</button></div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>路由器标识<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="mini" style="margin-bottom:8px">共享网络的节点、本地分流的配置卡片都显示这里的图标、名称和地区。</div>'
+   +'<div class="flex"><span class="sect" style="margin:0;min-width:80px">图标</span>'+v2sel('ident.icon',[['router','路由器'],['box','盒子'],['pi','树莓派']],120)
+   +'<span class="sect" style="margin:0 0 0 12px">名称</span>'+v2txt('ident.name',(u.ident&&u.ident.name)||'','',140)
+   +'<span class="sect" style="margin:0 0 0 12px">地区</span>'+v2sel('ident.region',[['auto','自动：判断中'],['cn','中国'],['hk','香港'],['jp','日本'],['us','美国']],140)+'</div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>进内核前的行为<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="row"><div><div class="name">直连不进内核</div><div class="sub">能在入口确认直连的流量绕过内核，不计入连接和流量统计；按域名分流需开启 FakeIP。</div></div><div class="right">'+v2sw('direct_bypass',u.direct_bypass)+'</div></div>'
+   +'<div class="row"><div><div class="name">屏蔽 QUIC</div><div class="sub">走代理线路的 QUIC(UDP 443) 直接拒绝，浏览器会自动退回 TCP；直连站点不受影响。</div></div><div class="right">'+v2sw('block_quic',u.block_quic)+'</div></div>'
+   +'<div class="sect">进内核前放行的端口</div>'
+   +'<div class="flex"><button class="'+(u.port_mode!=='white'?'pri':'')+' sm" data-act="portmode" data-m="black">黑名单</button><button class="'+(u.port_mode==='white'?'pri':'')+' sm" data-act="portmode" data-m="white">白名单</button></div>'
+   +'<input type="text" data-ui="port_list" value="'+esc(u.port_list||'')+'" placeholder="例如 21114-21119, 2233" style="width:100%;margin-top:8px">'
+   +'<div class="mini" style="margin-top:6px">黑名单：列出的端口不进内核，其余全部进；白名单反之。单个端口、范围（用 -）都行，多个用逗号隔开。</div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>IPv6 与 TUN<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="row"><div><div class="name">IPv6</div><div class="sub">默认关闭；关着时不解析 IPv6 域名，也不访问 IPv6 地址。</div></div><div class="right">'+v2sw('ipv6',u.ipv6)+'</div></div>'
+   +'<div class="flex"><span class="sect" style="margin:0">走代理的 IPv6</span>'+v2sel('ipv6_proxy',[['node','交给节点'],['direct','直连']],140)+'</div>'
+   +'<div class="sect">TUN 参数</div><div class="flex">'
+   +'<input id="tunaddr" type="text" value="'+esc((S.v2&&S.v2.tun&&S.v2.tun.address)||'')+'" placeholder="172.19.0.1/30" style="width:160px">'
+   +'<select id="tunstack">'+opt('',[['gvisor','gvisor'],['system','system'],['mixed','mixed']],(S.v2&&S.v2.tun&&S.v2.tun.stack)||'gvisor')+'</select>'
+   +'<input id="tunmtu" type="number" value="'+esc((S.v2&&S.v2.tun&&S.v2.tun.mtu)||9000)+'" style="width:110px"><button class="sm" data-act="saveTun">应用</button></div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>测速与带宽<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="sect">测速地址</div><div class="flex">'+v2txt('speed_url',u.speed_url,'http://www.gstatic.com/generate_204',0)+'</div>'
+   +'<div class="sect">直连测速地址</div><div class="flex">'+v2txt('speed_direct',u.speed_direct,'',0)+'</div>'
+   +'<div class="sect">可接受状态码</div><div class="flex">'+v2txt('speed_codes',u.speed_codes,'留空 = 不限，例如 200-299',0)+'</div>'
+   +'<div class="hr"></div><div class="sect">带宽测试</div><div class="flex">'
+   +'<span class="mini">周期</span>'+v2txt('bw_cycle_h',u.bw_cycle_h,'',70)+'<span class="mini">小时</span>'
+   +'<span class="mini">单次上限</span>'+v2txt('bw_max_mb',u.bw_max_mb,'',70)+'<span class="mini">MB</span></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="mini">测速站点</span>'+v2sel('bw_site',[['cloudflare','Cloudflare'],['custom','自定义']],140)
+   +v2txt('bw_custom',u.bw_custom,'https://speed.example.com/100mb.bin',0)+'</div>'
+   +'<div class="hr"></div><div class="sect">评分权重（%）</div><div class="flex">'
+   +'<span class="mini">延时</span>'+v2txt('w_delay',u.w_delay,'',60)+'<span class="mini">带宽</span>'+v2txt('w_bw',u.w_bw,'',60)+'<span class="mini">抖动</span>'+v2txt('w_jitter',u.w_jitter,'',60)+'</div>'
+   +'<div class="sect">业务优选</div><div class="flex"><span class="mini">可靠性衰减</span>'+v2txt('decay_min',u.decay_min,'',60)+'<span class="mini">分钟</span>'
+   +'<span class="mini">可信度效期</span>'+v2txt('ttl_sec',u.ttl_sec,'',60)+'<span class="mini">秒</span></div>'
+   +'<div class="sect">解锁检测</div><div class="flex"><span class="mini">周期</span><select><option>每 1 天</option><option>每 3 天</option><option>每 7 天</option></select><button class="sm" data-act="unlock">立即检测</button><span class="badge">空闲</span></div>'
+   +'<div class="mini" style="margin-top:6px">当前没有启用解锁能力匹配的目标分流；在任意目标分流开启后即可配置周期并自动按需去重检测。</div></div>'
+
+  +'<div class="card" style="margin-bottom:12px"><h3>数据与时区<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="flex"><span class="sect" style="margin:0">分析数据保留时长</span>'+v2txt('retention_months',u.retention_months,'',70)+'<span class="mini">个月（1~36）</span></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0">时区</span>'+v2sel('timezone',[['Asia/Shanghai','Asia/Shanghai  UTC+08:00'],['Asia/Tokyo','Asia/Tokyo  UTC+09:00'],['UTC','UTC  UTC+00:00']],260)+'</div>'
+   +'<div class="mini" style="margin-top:6px">路由器时间 '+esc((S.v2&&S.v2.now)||'')+'</div></div>'
+
+  +'<div class="card"><h3>导出与导入</h3>'
+   +'<div class="mini" style="margin-bottom:8px">把目标分流、节点组、DNS、面板设置打成一个文件；新设备导入即用。</div>'
+   +'<div class="flex"><a class="sm" href="/api/v2/export" download="opensingbox-export.json">导出</a>'
+   +'<button class="sm" data-act="pickimport">导入</button><input id="impfile" type="file" accept="application/json" style="display:none" onchange="doImport(this)">'
+   +'<span class="mini">不含面板密码</span></div>'
+   +'<div class="hr"></div><div class="sect">导出诊断包</div>'
+   +'<div class="flex"><a class="sm pri" href="/api/v2/diag" download="opensingbox-diag.txt">导出诊断包</a><span class="mini">已去掉密码、密钥、节点和订阅地址，可以直接贴到公开 issue</span></div></div>';
  }
  $('view').innerHTML=html;
 }
 function loadSettings(){api('/api/settings').then(function(d){S.settings=d||{};if(S.page==='setting'){var t=S.tab.set;if(t==='dev'||t==='dns'||t==='panel'){/* 已渲染的输入框不回填，避免打断输入 */}}}).catch(function(){})}
+
+/* ---------------- 新版设置页的通用控件 ---------------- */
+function v2ui(){return (S.v2&&S.v2.ui)||{}}
+function opt(_k,list,cur){return (list||[]).map(function(o){return '<option value="'+o[0]+'"'+(String(cur)===String(o[0])?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')}
+function v2sel(key,list,w){var u=v2ui();return '<select data-ui="'+key+'" style="min-width:'+(w||140)+'px">'+opt(key,list,u[key])+'</select>'}
+function v2txt(key,val,ph,w){return '<input type="text" data-ui="'+key+'" value="'+esc(val==null?'':val)+'" placeholder="'+esc(ph||'')+'" style="'+(w?('width:'+w+'px'):'flex:1;min-width:180px')+'">'}
+function v2sw(key,on){return '<button class="switch'+(on?' on':'')+'" data-ui="'+key+'" data-bool="1"><i></i></button>'}
+function v2th(key,arr,labs,step){
+ var a=arr||[];var h='';
+ for(var i=0;i<labs.length;i++){
+  h+='<span class="mini-dot dot'+(i===0?' g':(i===1?' y':' r'))+'"></span><span class="mini" style="margin-right:6px">'+esc(labs[i])+'</span>'
+   +'<input type="number" data-ui="'+key+'" data-i="'+i+'" value="'+esc(a[i]==null?'':a[i])+'" style="width:84px;margin-right:12px">';
+ }
+ return h;
+}
+function loadV2(){
+ if(S.v2&&Date.now()-(S.v2At||0)<4000)return;
+ api('/api/v2/settings').then(function(d){
+  var first=!S.v2;
+  S.v2=d;S.v2At=Date.now();
+  if(first&&S.page==='setting')renderSetting();
+ }).catch(function(){})
+}
+function collectV2(){
+ var root={},arrs={};
+ Array.prototype.forEach.call(document.querySelectorAll('[data-ui]'),function(el){
+  var key=el.getAttribute('data-ui'),v;
+  if(el.hasAttribute('data-bool')){v=el.classList.contains('on')}
+  else if(el.type==='checkbox'){v=el.checked}
+  else if(el.type==='number'){v=Number(el.value||0)}
+  else{v=el.value}
+  var i=el.getAttribute('data-i');
+  if(i!==null){
+   if(!arrs[key])arrs[key]=[];
+   var f=el.getAttribute('data-f');
+   if(f){arrs[key][i]=arrs[key][i]||{};arrs[key][i][f]=v}else{arrs[key][i]=v}
+   return;
+  }
+  var parts=key.split('.'),o=root;
+  for(var k=0;k<parts.length-1;k++){o[parts[k]]=o[parts[k]]||{};o=o[parts[k]]}
+  o[parts[parts.length-1]]=v;
+ });
+ for(var k in arrs){
+  var parts2=k.split('.'),o2=root;
+  for(var j=0;j<parts2.length-1;j++){o2[parts2[j]]=o2[parts2[j]]||{};o2=o2[parts2[j]]}
+  o2[parts2[parts2.length-1]]=arrs[k];
+ }
+ return root;
+}
+function saveV2(){
+ var ui=collectV2();
+ api('/api/v2/settings','PUT',{ui:ui}).then(function(d){S.v2=S.v2||{};S.v2.ui=d.ui;S.v2At=Date.now();toast('已保存')}).catch(function(e){toast(e.message)});
+}
+function pickCore(v){toast('切换内核…');api('/api/settings','PUT',{core:v}).then(function(){return api('/api/core/restart','POST',{})}).then(function(){toast('已切换并重启');refresh()}).catch(function(e){toast(e.message)})}
+function doImport(el){
+ var f=el.files&&el.files[0];if(!f)return;
+ var r=new FileReader();
+ r.onload=function(){
+  fetch('/api/v2/import',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:r.result})
+   .then(function(res){return res.json().then(function(d){if(!res.ok)throw new Error((d&&d.error)||('HTTP '+res.status));return d})})
+   .then(function(d){toast('导入完成'+(d.warn?('，但：'+d.warn):''));refresh()})
+   .catch(function(e){toast('导入失败：'+e.message)});
+ };
+ r.readAsText(f);
+}
+document.addEventListener('click',function(ev){
+ var el=ev.target.closest?ev.target.closest('[data-bool]'):null;
+ if(el){el.classList.toggle('on');ev.preventDefault();ev.stopPropagation();}
+},true);
+
 function setMode(m){api('/api/settings','PUT',{mode:m}).then(function(){toast('模式已切换');refresh()}).catch(function(e){toast(e.message)})}
 
 /* ---------------- 动作 ---------------- */
@@ -476,6 +636,15 @@ function act(name,d,el){
  if(name==='saveName'){api('/api/settings','PUT',{panel_name:$('pname').value.trim()}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='savePort'){api('/api/settings','PUT',{panel_port:Number($('pport').value)}).then(function(r){toast('端口已改，可能需要重启面板服务：'+(r&&r.message||''))}).catch(function(e){toast(e.message)});return}
  if(name==='savePwd'){api('/api/password','POST',{new:$('pwd').value}).then(function(){toast('密码已修改');$('pwd').value=''}).catch(function(e){toast(e.message)});return}
+ if(name==='saveV2'){saveV2();return}
+ if(name==='radius'){var b=$('radiusVal');var v=Number(b.textContent||16)+Number(d||0);v=Math.max(4,Math.min(40,v));b.textContent=v;
+  api('/api/v2/settings','PUT',{ui:{radius:v}}).then(function(x){S.v2=S.v2||{};S.v2.ui=x.ui;document.documentElement.style.setProperty('--rad',v+'px')}).catch(function(e){toast(e.message)});return}
+ if(name==='portmode'){var pm=d.m||'black';api('/api/v2/settings','PUT',{ui:{port_mode:pm}}).then(function(){toast('已切换为'+(pm==='black'?'黑名单':'白名单'));renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='pickimport'){$('impfile').click();return}
+ if(name==='saveTun'){api('/api/settings','PUT',{tun:{address:$('tunaddr').value.trim(),stack:$('tunstack').value,mtu:Number($('tunmtu').value||0)}}).then(function(){toast('TUN 参数已应用');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='updgeo'){toast('Geo 数据随内核更新一起拉取，正在更新内核…');api('/api/update','POST',{core:true,force:true}).then(function(){toast('内核与 Geo 数据已更新');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='unlock'){toast('当前没有启用解锁匹配的分流，先到「目标分流」开启');return}
+ if(name==='goPwd'){S.tab.set='panel';var w=document.querySelector('[data-tk="set"][data-tab="panel"]');if(w)w.click();setTimeout(function(){var e=$('pwd');if(e)e.focus()},200);return}
  if(name==='core'){toast('切换内核…');api('/api/settings','PUT',{core:d.core}).then(function(){return api('/api/core/restart','POST',{})}).then(function(){toast('已切换并重启');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='updcheck'){api('/api/update?force=1').then(function(d){
    var h='面板 v'+esc(d.panel_version||'')+' → 最新 '+esc(d.latest||'未取到');

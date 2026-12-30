@@ -406,6 +406,197 @@ type Settings struct {
 	TUN         TUN               `json:"tun"`
 	Lists       Lists             `json:"lists"`
 	Limits      Limits            `json:"limits"`
+	UI          UIV2              `json:"ui"`
+}
+
+// TestSite 是面板里可配置的测速／探测站点。
+type TestSite struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Direct bool   `json:"direct,omitempty"`
+}
+
+// AutoPlan 是「自动重启 / 自动更新」的计划：多少天一次、几点整点。
+type AutoPlan struct {
+	On   bool   `json:"on"`
+	Days int    `json:"days"`
+	Time string `json:"time"` // HH:MM
+	Last string `json:"last"` // 上次执行日期 YYYY-MM-DD
+}
+
+// Ident 是路由器标识（客户端、共享网络卡片上显示的图标/名称/地区）。
+type Ident struct {
+	Icon   string `json:"icon"`
+	Name   string `json:"name"`
+	Region string `json:"region"`
+}
+
+// UIV2 是新版面板「前端面板 / 后端设置」两页的全部可持久化配置。
+type UIV2 struct {
+	// 前端面板
+	Lang       string     `json:"lang"`
+	Theme      string     `json:"theme"`
+	Radius     int        `json:"radius"`
+	BgURL      string     `json:"bg_url"`
+	IPAPI      string     `json:"ip_api"`
+	PCCols     string     `json:"pc_cols"`
+	MobileCols string     `json:"mobile_cols"`
+	RailItems  string     `json:"rail_items"`
+	HideDead   bool       `json:"hide_dead"`
+	DelayTh    [3]int     `json:"delay_th"`
+	BWTh       [3]int     `json:"bw_th"`
+	LoadTh     [2]int     `json:"load_th"`
+	ScoreTh    [2]int     `json:"score_th"`
+	IPv6Test   bool       `json:"ipv6_test"`
+	Sites      []TestSite `json:"sites"`
+	// 后端设置
+	AutoStart    bool     `json:"auto_start"`
+	AutoRestart  AutoPlan `json:"auto_restart"`
+	AutoUpdate   AutoPlan `json:"auto_update"`
+	Ident        Ident    `json:"ident"`
+	DirectBypass bool     `json:"direct_bypass"`
+	BlockQUIC    bool     `json:"block_quic"`
+	PortMode     string   `json:"port_mode"` // black / white
+	PortList     string   `json:"port_list"`
+	IPv6         bool     `json:"ipv6"`
+	IPv6Proxy    string   `json:"ipv6_proxy"` // node / direct
+	SpeedURL     string   `json:"speed_url"`
+	SpeedDirect  string   `json:"speed_direct"`
+	SpeedCodes   string   `json:"speed_codes"`
+	BWCycleH     int      `json:"bw_cycle_h"`
+	BWMaxMB      int      `json:"bw_max_mb"`
+	BWSite       string   `json:"bw_site"`
+	BWCustom     string   `json:"bw_custom"`
+	WDelay       int      `json:"w_delay"`
+	WBW          int      `json:"w_bw"`
+	WJitter      int      `json:"w_jitter"`
+	DecayMin     int      `json:"decay_min"`
+	TTLSec       int      `json:"ttl_sec"`
+	RetentionMon int      `json:"retention_months"`
+	Timezone     string   `json:"timezone"`
+	GeoUpdated   string   `json:"geo_updated"`
+}
+
+// DefaultUI 返回新版面板的默认配置。
+func DefaultUI() UIV2 {
+	return UIV2{
+		Lang:       "zh-CN",
+		Theme:      "auto",
+		Radius:     16,
+		IPAPI:      "Net.Coffee",
+		PCCols:     "1",
+		MobileCols: "1",
+		RailItems:  "hw+net",
+		DelayTh:    [3]int{500, 1000, 5000},
+		BWTh:       [3]int{5, 20, 100},
+		LoadTh:     [2]int{50, 90},
+		ScoreTh:    [2]int{56, 70},
+		Sites: []TestSite{
+			{Key: "baidu", Name: "百度", URL: "http://www.baidu.com/generate_204"},
+			{Key: "google", Name: "Google", URL: "http://www.gstatic.com/generate_204"},
+			{Key: "openai", Name: "OpenAI", URL: "https://api.openai.com"},
+			{Key: "telegram", Name: "Telegram", URL: "https://telegram.org", Direct: true},
+		},
+		AutoStart:    true,
+		AutoRestart:  AutoPlan{On: false, Days: 1, Time: "04:00"},
+		AutoUpdate:   AutoPlan{On: false, Days: 1, Time: "04:00"},
+		Ident:        Ident{Icon: "router", Name: "opensingbox", Region: "auto"},
+		PortMode:     "black",
+		IPv6Proxy:    "node",
+		SpeedURL:     "http://www.gstatic.com/generate_204",
+		SpeedDirect:  "http://connectivitycheck.platform.hicloud.com/generate_204",
+		BWCycleH:     12,
+		BWMaxMB:      64,
+		BWSite:       "cloudflare",
+		WDelay:       40,
+		WBW:          30,
+		WJitter:      30,
+		DecayMin:     60,
+		TTLSec:       60,
+		RetentionMon: 3,
+		Timezone:     "Asia/Shanghai",
+	}
+}
+
+// NormalizeUI 补齐缺失项（老设置文件没有 ui 字段时回落到默认值）。
+func (u *UIV2) Normalize() {
+	d := DefaultUI()
+	if u.Lang == "" {
+		u.Lang = d.Lang
+	}
+	if u.Theme == "" {
+		u.Theme = d.Theme
+	}
+	if u.Radius <= 0 || u.Radius > 40 {
+		u.Radius = d.Radius
+	}
+	if u.PCCols == "" {
+		u.PCCols = d.PCCols
+	}
+	if u.MobileCols == "" {
+		u.MobileCols = d.MobileCols
+	}
+	if u.RailItems == "" {
+		u.RailItems = d.RailItems
+	}
+	if u.IPAPI == "" {
+		u.IPAPI = d.IPAPI
+	}
+	if len(u.Sites) == 0 {
+		u.Sites = d.Sites
+	}
+	if u.PortMode != "black" && u.PortMode != "white" {
+		u.PortMode = d.PortMode
+	}
+	if u.IPv6Proxy == "" {
+		u.IPv6Proxy = d.IPv6Proxy
+	}
+	if u.SpeedURL == "" {
+		u.SpeedURL = d.SpeedURL
+	}
+	if u.SpeedDirect == "" {
+		u.SpeedDirect = d.SpeedDirect
+	}
+	if u.BWCycleH <= 0 {
+		u.BWCycleH = d.BWCycleH
+	}
+	if u.BWMaxMB <= 0 {
+		u.BWMaxMB = d.BWMaxMB
+	}
+	if u.BWSite == "" {
+		u.BWSite = d.BWSite
+	}
+	if u.WDelay+u.WBW+u.WJitter == 0 {
+		u.WDelay, u.WBW, u.WJitter = d.WDelay, d.WBW, d.WJitter
+	}
+	if u.DecayMin <= 0 {
+		u.DecayMin = d.DecayMin
+	}
+	if u.TTLSec <= 0 {
+		u.TTLSec = d.TTLSec
+	}
+	if u.RetentionMon <= 0 {
+		u.RetentionMon = d.RetentionMon
+	}
+	if u.Timezone == "" {
+		u.Timezone = d.Timezone
+	}
+	if u.Ident.Name == "" {
+		u.Ident = d.Ident
+	}
+	if u.AutoRestart.Days <= 0 {
+		u.AutoRestart.Days = 1
+	}
+	if u.AutoRestart.Time == "" {
+		u.AutoRestart.Time = "04:00"
+	}
+	if u.AutoUpdate.Days <= 0 {
+		u.AutoUpdate.Days = 1
+	}
+	if u.AutoUpdate.Time == "" {
+		u.AutoUpdate.Time = "04:00"
+	}
 }
 
 // Default 返回一份可以立即运行的默认设置。
@@ -419,6 +610,7 @@ func Default() *Settings {
 		Nodes:     []Node{},
 		DNS:       DNS{Direct: "223.5.5.5", Proxy: "https://1.1.1.1/dns-query"},
 		TUN:       TUN{Address: "172.19.0.1/30", Stack: "gvisor", MTU: 9000},
+		UI:        DefaultUI(),
 	}
 }
 
@@ -441,6 +633,7 @@ func Load() (*Settings, error) {
 	s.PanelName = NormalizePanelName(s.PanelName)
 	s.Core = NormalizeCore(s.Core)
 	s.Mode = NormalizeMode(s.Mode)
+	s.UI.Normalize()
 	// 老版本订阅里 naive 可能被存成 http2 之类的别名，加载时统一成规范名
 	for i := range s.Nodes {
 		s.Nodes[i].Normalize()

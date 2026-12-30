@@ -119,6 +119,7 @@ func runPanel(args []string) error {
 		return err
 	}
 	panel.StartSampler()
+	panel.StartScheduler()
 	fmt.Printf("opensingbox 面板 %s 监听 %s\n", panel.Version, addr)
 	httpSrv := &http.Server{
 		Addr:              addr,

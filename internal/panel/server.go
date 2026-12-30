@@ -46,7 +46,9 @@ func New() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{s: s}, nil
+	sv := &Server{s: s}
+	active = sv
+	return sv, nil
 }
 
 // clashPaths 是反代给内核 Clash API 的路径前缀（与 zashboard 需要的一致）。
@@ -95,6 +97,10 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/probes", sv.auth(sv.handleProbes))
 	mux.HandleFunc("/api/conns", sv.auth(sv.handleConns))
 	mux.HandleFunc("/api/groups", sv.auth(sv.handleGroups))
+	mux.HandleFunc("/api/v2/settings", sv.auth(sv.handleV2Settings))
+	mux.HandleFunc("/api/v2/export", sv.auth(sv.handleV2Export))
+	mux.HandleFunc("/api/v2/import", sv.auth(sv.handleV2Import))
+	mux.HandleFunc("/api/v2/diag", sv.auth(sv.handleV2Diag))
 	mux.HandleFunc("/admin/v2", sv.handleAdmin)
 	mux.HandleFunc("/admin/classic", sv.handleClassic)
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
