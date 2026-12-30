@@ -1,7 +1,7 @@
 name: patch-feat
 
 # 一次性补丁：节点测速（TCP / 真连）+ 延迟显示、节点大池子、负载均衡组（balance）、按类别分流。
-# 补丁体是 gzip+base64（.patch.gz.b64），这里解出来再 git apply。跑完可以删掉这个 workflow。
+# 补丁体是 xz+base64，这里解出来再 git apply。跑完可以删掉这个 workflow。
 on:
   push:
     branches: [main]
@@ -26,7 +26,7 @@ jobs:
           ref: main
       - name: 打补丁
         run: |
-          base64 -d .github/patches/feat-latency-lb.patch.gz.b64 | gunzip > /tmp/feat.patch
+          base64 -d .github/patches/feat-latency-lb.patch.gz.b64 | xz -d > /tmp/feat.patch
           git apply -p1 --verbose /tmp/feat.patch
       - name: 看看改了什么
         run: git --no-pager diff --stat
