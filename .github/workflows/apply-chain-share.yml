@@ -64,11 +64,11 @@ jobs:
           git config user.name "opensingbox-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          git commit -m "feat(panel): 设置→链式代理 + 设置→共享网络
-
-- 新增 internal/store/chain.go：Chain（前置→落地，🔗 前缀 tag、去重/限 20 条）与 Share（局域网共享端口/账号密码，避开 7890 与面板端口）
-- 新增 internal/core/chain.go：在 sing-box（detour）与 mihomo（dialer-proxy）两侧生成链路出站，另生成共享入口（mixed 0.0.0.0，可带认证）；ChainInfos 逐条给出未生效原因
-- 新增 internal/panel/v2_chain.go 与 /api/v2/chain、/api/v2/share：增删改、启停、共享开关/端口/认证/随机密码，改动后立即重建配置并重载内核
-- 面板新增「设置 → 链式代理」「设置 → 共享网络」两个页签，含连接信息复制与一键导入 Clash
-- 导出/导入设置带上 chains 与 share；补 4 个配置生成单测"
+          git commit \
+            -m "feat(panel): 设置→链式代理 + 设置→共享网络" \
+            -m "- 新增 internal/store/chain.go：Chain（前置→落地，🔗 前缀 tag、去重、限 20 条）与 Share（局域网共享端口与账号密码，避开 7890 与面板端口）" \
+            -m "- 新增 internal/core/chain.go：sing-box 用 detour、mihomo 用 dialer-proxy 生成链路出站，另生成共享入口（mixed 0.0.0.0，可带认证）；ChainInfos 逐条给出未生效原因" \
+            -m "- 新增 internal/panel/v2_chain.go 与 /api/v2/chain、/api/v2/share：增删改、启停、共享开关与端口、认证、随机密码，改动后立即重建配置并重载内核" \
+            -m "- 面板新增「设置 → 链式代理」「设置 → 共享网络」两个页签，含连接信息复制与一键导入 Clash" \
+            -m "- 导出/导入设置带上 chains 与 share；补 4 个配置生成单测"
           git push origin HEAD:main
