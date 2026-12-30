@@ -51,7 +51,7 @@ log "已移除 init 服务（如果存在）"
 rm -f /usr/local/bin/opensingbox
 
 if [ "$KEEP_DATA" = "1" ]; then
-  rm -rf "$ROOT/bin" "$ROOT/panel" "$ROOT/tmp"
+  rm -rf "$ROOT/bin" "$ROOT/panel" "$ROOT/tmp" "$ROOT/logs"
   warn "程序已删除，数据保留在 $ROOT/data（订阅、设置、面板密码）"
   warn "要彻底删除：rm -rf $ROOT"
 else
