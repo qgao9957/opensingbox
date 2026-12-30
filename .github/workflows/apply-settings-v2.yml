@@ -1,0 +1,56 @@
+name: apply-settings-v2
+
+# 一次性：把「前端面板 / 后端设置」两页补丁打进 main。补丁体是 xz+base64，分两片。
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/apply-settings-v2.yml
+      - .github/patches/settings.part1
+      - .github/patches/settings.part2
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apply-settings-v2
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 打补丁
+        run: |
+          cat .github/patches/settings.part1 .github/patches/settings.part2 | base64 -d | xz -d > /tmp/s.patch
+          if ! git apply --check -p1 /tmp/s.patch; then
+            echo "补丁已经打过了，跳过"
+            exit 0
+          fi
+          git apply -p1 --verbose /tmp/s.patch
+          git --no-pager diff --stat
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+      - name: 编译与测试
+        run: |
+          gofmt -l internal/ cmd/
+          go build ./...
+          go vet ./...
+          go test ./internal/... -count=1
+      - name: 提交并推送
+        run: |
+          if git diff --quiet; then
+            echo "没有需要修改的地方，跳过"
+            exit 0
+          fi
+          git config user.name "opensingbox-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "设置：补齐前端面板与后端设置两页（外观/布局/阈值/测试站点/内核与更新/放行端口/IPv6/TUN/导出导入/诊断包）"
+          git push
