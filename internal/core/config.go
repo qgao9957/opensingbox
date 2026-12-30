@@ -26,28 +26,48 @@ var RuleSet = struct {
 
 // Build 生成完整的 sing-box 配置。
 // naive 节点只在当前 sing-box 真能跑时写进去（NaiveSupported）：官方 Linux 包缺 cronet 库，写进去是内核 FATAL 退出。
-// stripNaiveUnsupportedTLS 去掉 naive 出站里 sing-box 不认的 tls 字段。
-// sing-box 的 naive 出站带了 tls.alpn 或 tls.utls 会直接报 FATAL：
+// naiveTLSSupported 是 sing-box 的 naive 出站唯一认的几个 tls 字段。
+//
+// 别的（alpn / utls / insecure / disable_sni / min_version / max_version / cipher_suites /
+// curve_preferences / fragment / record_fragment / client_certificate / reality / kernel_tls）
+// 一带上就是 FATAL，例如：
 //
 //	alpn is not supported on naive outbound
+//	insecure is not supported on naive outbound
 //	uTLS is not supported on naive outbound
 //
-// naive 固定走 HTTP/2，这两项留着也没用。来自订阅（http2://...?alp=、机场 JSON 里的
-// utls.fingerprint）和旧配置里已经存下的都会在这里被剔掉；只改输出，不动 store 里的原始节点。
+// naive 协议本身固定走 HTTP/2 + 系统信任链，这些设置留着也没用。
+var naiveTLSSupported = map[string]bool{
+	"enabled":          true,
+	"server_name":      true,
+	"certificate":      true,
+	"certificate_path": true,
+	"ech":              true,
+}
+
+// stripNaiveUnsupportedTLS 把 naive 出站的 tls 收窄到 sing-box 认的字段。
+// 订阅里带过来的（机场 JSON 常常塞 alpn + insecure + utls.fingerprint）和旧配置里
+// 已经存下的都会在这里被剔掉；只改输出，不动 store 里的原始节点（面板照旧显示）。
 func stripNaiveUnsupportedTLS(obj map[string]any) {
 	if t, ok := obj["type"].(string); !ok || store.NormalizeNodeType(t) != store.NodeTypeNaive {
 		return
 	}
 	tls, ok := obj["tls"].(map[string]any)
-	if !ok || (tls["alpn"] == nil && tls["utls"] == nil) {
+	if !ok || len(tls) == 0 {
 		return
 	}
 	clean := make(map[string]any, len(tls))
 	for k, v := range tls {
-		clean[k] = v
+		if naiveTLSSupported[k] {
+			clean[k] = v
+		}
 	}
-	delete(clean, "alpn")
-	delete(clean, "utls")
+	if len(clean) == len(tls) {
+		return
+	}
+	if len(clean) == 0 {
+		clean["enabled"] = true
+	}
 	obj["tls"] = clean
 }
 

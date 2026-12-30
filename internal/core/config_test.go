@@ -105,8 +105,8 @@ func TestDNSServerParsing(t *testing.T) {
 	}
 }
 
-// sing-box 的 naive 出站不认 tls.alpn / tls.utls，带上就 FATAL。
-// 订阅里带过来的（http2://...?alp=..、机场 JSON 的 utls.fingerprint）必须被剔掉。
+// sing-box 的 naive 出站只认 tls 里的 enabled / server_name / certificate 等少数几项，
+// alpn、insecure、utls、disable_sni 这些写上去直接 FATAL。机场订阅里恰好都是标配。
 func TestStripNaiveUnsupportedTLS(t *testing.T) {
 	obj := map[string]any{
 		"type": "naive", "server": "n.example.com", "server_port": 15744,
@@ -114,31 +114,41 @@ func TestStripNaiveUnsupportedTLS(t *testing.T) {
 		"tls": map[string]any{
 			"enabled":     true,
 			"server_name": "n.example.com",
-			"alpn":        []string{"h2", "http/1.1"},
+			"insecure":    true,
+			"alpn":        []string{"h3", "h2", "http/1.1"},
 			"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+			"disable_sni": true,
 		},
 	}
 	stripNaiveUnsupportedTLS(obj)
 	tls, _ := obj["tls"].(map[string]any)
-	if tls["alpn"] != nil {
-		t.Errorf("naive 出站不该带 alpn：%v", tls["alpn"])
-	}
-	if tls["utls"] != nil {
-		t.Errorf("naive 出站不该带 utls：%v", tls["utls"])
+	for _, k := range []string{"alpn", "insecure", "utls", "disable_sni"} {
+		if tls[k] != nil {
+			t.Errorf("naive 出站不该带 %s：%v", k, tls[k])
+		}
 	}
 	if tls["server_name"] != "n.example.com" || tls["enabled"] != true {
-		t.Errorf("其他 tls 字段被误删：%v", tls)
+		t.Errorf("白名单字段被误删：%v", tls)
 	}
 
-	// 别名类型（http2）同样要处理；别的协议不能动
-	obj2 := map[string]any{"type": "http2", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}}}
-	stripNaiveUnsupportedTLS(obj2)
-	if obj2["tls"].(map[string]any)["alpn"] != nil {
+	// 别的协议一个字都不能动
+	trojan := map[string]any{"type": "trojan", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}, "insecure": true}}
+	stripNaiveUnsupportedTLS(trojan)
+	if trojan["tls"].(map[string]any)["alpn"] == nil || trojan["tls"].(map[string]any)["insecure"] == nil {
+		t.Error("trojan 的 tls 字段被误删了")
+	}
+
+	// http2 是 naive 的别名，同样过滤
+	alias := map[string]any{"type": "http2", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}, "insecure": true}}
+	stripNaiveUnsupportedTLS(alias)
+	if alias["tls"].(map[string]any)["alpn"] != nil {
 		t.Error("http2 别名没被当成 naive 处理")
 	}
-	obj3 := map[string]any{"type": "trojan", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}}}
-	stripNaiveUnsupportedTLS(obj3)
-	if obj3["tls"].(map[string]any)["alpn"] == nil {
-		t.Error("trojan 的 alpn 被误删了")
+
+	// 全都不认识时至少留下 enabled，别让配置缺 tls 块
+	only := map[string]any{"type": "naive", "tls": map[string]any{"alpn": []string{"h2"}}}
+	stripNaiveUnsupportedTLS(only)
+	if only["tls"].(map[string]any)["enabled"] != true {
+		t.Errorf("tls 被清空后应补 enabled：%v", only["tls"])
 	}
 }

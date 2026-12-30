@@ -211,3 +211,48 @@ func TestParseNaiveBase64Authority(t *testing.T) {
 		t.Errorf("alp 解析不对：%v", tls["alpn"])
 	}
 }
+
+// anytls：三条导入入口（分享链接 / Clash YAML / sing-box JSON）都要认。
+func TestParseAnyTLS(t *testing.T) {
+	// 分享链接：带 REALITY
+	link := "anytls://pass123@1.2.3.4:22145?sni=a.example.com&fp=chrome&pbk=PUBKEY&sid=8a3d&type=tcp#AT"
+	res := Parse(link)
+	if len(res.Nodes) != 1 {
+		t.Fatalf("链接没解析出来：%v %v", res.Errs, res.Skipped)
+	}
+	n := res.Nodes[0]
+	if n.Type != "anytls" || n.Outbound["type"] != "anytls" {
+		t.Fatalf("类型不对：%s / %v", n.Type, n.Outbound["type"])
+	}
+	if n.Outbound["password"] != "pass123" || n.Outbound["server_port"] != 22145 {
+		t.Errorf("账号端口不对：%v %v", n.Outbound["password"], n.Outbound["server_port"])
+	}
+	tls, _ := n.Outbound["tls"].(map[string]any)
+	if tls["server_name"] != "a.example.com" {
+		t.Errorf("sni 没落到 server_name：%v", tls["server_name"])
+	}
+	r, _ := tls["reality"].(map[string]any)
+	if r["public_key"] != "PUBKEY" || r["short_id"] != "8a3d" {
+		t.Errorf("reality 没解出来：%v", r)
+	}
+
+	// Clash YAML
+	yaml := "proxies:\n" +
+		"  - name: AT2\n    type: anytls\n    server: 5.6.7.8\n    port: 8443\n    password: pw\n" +
+		"    sni: b.example.com\n    reality-opts:\n      public-key: PK2\n      short-id: ab12\n"
+	res2 := Parse(yaml)
+	if len(res2.Nodes) != 1 || res2.Nodes[0].Type != "anytls" {
+		t.Fatalf("Clash anytls 没解析出来：%v %v", res2.Errs, res2.Nodes)
+	}
+	tls2, _ := res2.Nodes[0].Outbound["tls"].(map[string]any)
+	if r2, _ := tls2["reality"].(map[string]any); r2["public_key"] != "PK2" {
+		t.Errorf("Clash reality 没解出来：%v", tls2)
+	}
+
+	// sing-box JSON
+	doc := `{"outbounds":[{"type":"anytls","tag":"AT3","server":"9.9.9.9","server_port":443,"password":"p3","tls":{"enabled":true,"server_name":"c.example.com"}}]}`
+	res3 := Parse(doc)
+	if len(res3.Nodes) != 1 || res3.Nodes[0].Tag != "AT3" {
+		t.Fatalf("sing-box JSON 的 anytls 没解析出来：%v %v", res3.Errs, res3.Skipped)
+	}
+}

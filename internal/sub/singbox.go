@@ -22,7 +22,7 @@ var singboxSkipTypes = map[string]bool{
 // singboxOKTypes 是能当节点用、且本项目两个内核都渲染得了的出站类型。
 var singboxOKTypes = map[string]bool{
 	"shadowsocks": true, "vmess": true, "vless": true, "trojan": true,
-	"hysteria2": true, "tuic": true, "naive": true, "socks": true, "http": true,
+	"hysteria2": true, "tuic": true, "naive": true, "anytls": true, "socks": true, "http": true,
 }
 
 // isSingBoxJSON 判断订阅正文是不是 sing-box 的 JSON（带 outbounds 数组）。

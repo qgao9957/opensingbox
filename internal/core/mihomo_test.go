@@ -174,3 +174,43 @@ func TestBuildMihomoNaiveSkippedOnOldCore(t *testing.T) {
 		t.Errorf("旧版 mihomo 的配置里不该出现 naive：\n%s", b)
 	}
 }
+
+// anytls 在 mihomo 里要编成 type: anytls + reality-opts，不然切内核时节点直接消失。
+func TestMihomoAnytls(t *testing.T) {
+	n := store.Node{
+		Tag: "AT", Type: "anytls", Server: "1.2.3.4",
+		Outbound: map[string]any{
+			"type": "anytls", "server": "1.2.3.4", "server_port": 22145, "password": "pw",
+			"tls": map[string]any{
+				"enabled": true, "server_name": "a.example.com",
+				"reality": map[string]any{"enabled": true, "public_key": "PUB", "short_id": "8a3d"},
+				"utls":    map[string]any{"enabled": true, "fingerprint": "chrome"},
+			},
+		},
+	}
+	p, ok := toMihomoProxy(n)
+	if !ok {
+		t.Fatal("anytls 没转成 mihomo 节点")
+	}
+	m := map[string]any{}
+	for _, e := range p {
+		m[e.K] = e.V
+	}
+	if m["type"] != "anytls" || m["password"] != "pw" || m["port"] != 22145 {
+		t.Fatalf("基本字段不对：%v", m)
+	}
+	if m["servername"] != "a.example.com" || m["client-fingerprint"] != "chrome" {
+		t.Errorf("tls 字段没带过去：%v", m)
+	}
+	ro, _ := m["reality-opts"].(omap)
+	if ro == nil {
+		t.Fatalf("reality-opts 没生成：%v", m)
+	}
+	rm := map[string]any{}
+	for _, e := range ro {
+		rm[e.K] = e.V
+	}
+	if rm["public-key"] != "PUB" || rm["short-id"] != "8a3d" {
+		t.Errorf("reality-opts 内容不对：%v", rm)
+	}
+}

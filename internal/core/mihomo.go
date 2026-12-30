@@ -365,6 +365,20 @@ func toMihomoProxy(n store.Node) (omap, bool) {
 		)
 		return p, true
 
+	case "anytls":
+		p := base("anytls")
+		p = append(p, kv("password", sVal(o, "password")), kv("udp", true))
+		p = append(p, tlsOpts(tls)...)
+		if r := mVal(tls, "reality"); r != nil {
+			if pbk := sVal(r, "public_key"); pbk != "" {
+				p = append(p, kv("reality-opts", omap{
+					kv("public-key", pbk),
+					kv("short-id", sVal(r, "short_id")),
+				}))
+			}
+		}
+		return p, true
+
 	case "socks":
 		p := base("socks5")
 		if u := sVal(o, "username"); u != "" {

@@ -296,7 +296,7 @@ pre#log{margin:0;background:#fafbfc;border:1px solid var(--line);border-radius:1
         <textarea class="i" id="sub-text" placeholder="ss://...&#10;vmess://...&#10;vless://...&#10;naive+https://..."></textarea>
         <div class="row" style="margin-top:10px">
           <button class="btn" id="sub-paste">解析粘贴内容</button>
-          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive</span>
+          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive（含 http2://）/ anytls</span>
         </div>
       </div>
       <div class="card">

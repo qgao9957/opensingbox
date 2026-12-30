@@ -107,6 +107,8 @@ func parseLink(link string) (store.Node, error) {
 		return parseHysteria2(link)
 	case "tuic":
 		return parseTUIC(link)
+	case "anytls":
+		return parseAnytls(link)
 	case "naive", "naive+https", "naive+quic", "naivehttps", "http2":
 		// http2:// 是 naiveproxy 分享链接的别名（naive over HTTP/2 + TLS），和 naive+https 等价
 		return parseNaive(link, scheme)
@@ -351,6 +353,45 @@ func parseVless(link string) (store.Node, error) {
 		out["transport"] = t
 	}
 	return store.Node{Tag: firstName(name, host, port), Type: "vless", Server: host, Outbound: out}, nil
+}
+
+// parseAnytls 解析 anytls://<password>@host:port?sni=..&alpn=..&fp=..&security=reality&pbk=..&sid=..#name
+// （sing-box 官方的 anytls URI 规范；带 REALITY 时 server_name 不自动填成主机名）
+func parseAnytls(link string) (store.Node, error) {
+	user, hostport, name, q, err := splitLink(link, strings.SplitN(link, "://", 2)[0])
+	if err != nil {
+		return store.Node{}, err
+	}
+	host, port, err := splitHostPort(hostport)
+	if err != nil {
+		return store.Node{}, err
+	}
+	pass := user
+	if p, e := url.PathUnescape(pass); e == nil {
+		pass = p
+	}
+	sni := firstNonEmpty(q.Get("sni"), q.Get("peer"))
+	pbk := firstNonEmpty(q.Get("pbk"), q.Get("public_key"))
+	if pbk == "" {
+		sni = orDefault(sni, host)
+	}
+	tls := tlsBlock(sni, firstNonEmpty(q.Get("fp"), q.Get("fingerprint")), q.Get("alpn"),
+		isTrue(q.Get("insecure")) || isTrue(q.Get("allowInsecure")))
+	if pbk != "" {
+		tls["reality"] = map[string]any{
+			"enabled":    true,
+			"public_key": pbk,
+			"short_id":   firstNonEmpty(q.Get("sid"), q.Get("short_id")),
+		}
+	}
+	out := map[string]any{
+		"type":        "anytls",
+		"server":      host,
+		"server_port": port,
+		"password":    pass,
+		"tls":         tls,
+	}
+	return store.Node{Tag: firstName(name, host, port), Type: "anytls", Server: host, Outbound: out}, nil
 }
 
 func parseTrojan(link string) (store.Node, error) {

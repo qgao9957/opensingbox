@@ -169,6 +169,20 @@ func clashNode(p map[string]any) (store.Node, error) {
 		sni := firstNonEmpty(cStr(p["sni"]), cStr(p["servername"]), server)
 		out["tls"] = tlsBlock(sni, "", cStr(p["alpn"]), insecure)
 
+	case "anytls":
+		out["type"] = "anytls"
+		out["password"] = cStr(p["password"])
+		sni := firstNonEmpty(cStr(p["sni"]), cStr(p["servername"]), server)
+		tls := tlsBlock(sni, fp, cStr(p["alpn"]), insecure)
+		if ro := cMap(p["reality-opts"]); ro != nil {
+			tls["reality"] = map[string]any{
+				"enabled":    true,
+				"public_key": cStr(ro["public-key"]),
+				"short_id":   cStr(ro["short-id"]),
+			}
+		}
+		out["tls"] = tls
+
 	case "socks5", "socks":
 		out["type"] = "socks"
 		out["username"] = cStr(p["username"])
