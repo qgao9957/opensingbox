@@ -1,0 +1,50 @@
+name: patch-anytls
+
+# 一次性补丁：订阅支持 anytls（JSON / Clash / 链接三条入口）+ sing-box 的 naive 出站 tls 改白名单
+# （修 insecure / alpn / utls FATAL）。跑完可以删掉这个 workflow 和 .github/patches/fix-anytls.patch。
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/patch-anytls.yml
+      - .github/patches/fix-anytls.patch
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: patch-anytls
+  cancel-in-progress: false
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 应用补丁
+        run: git apply -p1 --verbose .github/patches/fix-anytls.patch
+      - name: 看看改了什么
+        run: git --no-pager diff --stat
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+      - name: 编译与测试
+        run: |
+          gofmt -l internal/
+          go vet ./...
+          go test ./internal/...
+      - name: 提交并推送
+        run: |
+          if git diff --quiet; then
+            echo "没有需要修改的地方，跳过"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A internal CHANGELOG.md
+          git commit -m "订阅：支持 anytls（JSON/Clash/链接三条入口）；sing-box 的 naive 出站 tls 改白名单，修 insecure/alpn/utls FATAL"
+          git push

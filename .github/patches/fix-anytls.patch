@@ -1,0 +1,364 @@
+--- a/internal/sub/singbox.go
++++ b/internal/sub/singbox.go
+@@ -22,7 +22,7 @@
+ // singboxOKTypes 是能当节点用、且本项目两个内核都渲染得了的出站类型。
+ var singboxOKTypes = map[string]bool{
+ 	"shadowsocks": true, "vmess": true, "vless": true, "trojan": true,
+-	"hysteria2": true, "tuic": true, "naive": true, "socks": true, "http": true,
++	"hysteria2": true, "tuic": true, "naive": true, "anytls": true, "socks": true, "http": true,
+ }
+ 
+ // isSingBoxJSON 判断订阅正文是不是 sing-box 的 JSON（带 outbounds 数组）。
+--- a/internal/sub/sub.go
++++ b/internal/sub/sub.go
+@@ -107,6 +107,8 @@
+ 		return parseHysteria2(link)
+ 	case "tuic":
+ 		return parseTUIC(link)
++	case "anytls":
++		return parseAnytls(link)
+ 	case "naive", "naive+https", "naive+quic", "naivehttps", "http2":
+ 		// http2:// 是 naiveproxy 分享链接的别名（naive over HTTP/2 + TLS），和 naive+https 等价
+ 		return parseNaive(link, scheme)
+@@ -353,6 +355,45 @@
+ 	return store.Node{Tag: firstName(name, host, port), Type: "vless", Server: host, Outbound: out}, nil
+ }
+ 
++// parseAnytls 解析 anytls://<password>@host:port?sni=..&alpn=..&fp=..&security=reality&pbk=..&sid=..#name
++// （sing-box 官方的 anytls URI 规范；带 REALITY 时 server_name 不自动填成主机名）
++func parseAnytls(link string) (store.Node, error) {
++	user, hostport, name, q, err := splitLink(link, strings.SplitN(link, "://", 2)[0])
++	if err != nil {
++		return store.Node{}, err
++	}
++	host, port, err := splitHostPort(hostport)
++	if err != nil {
++		return store.Node{}, err
++	}
++	pass := user
++	if p, e := url.PathUnescape(pass); e == nil {
++		pass = p
++	}
++	sni := firstNonEmpty(q.Get("sni"), q.Get("peer"))
++	pbk := firstNonEmpty(q.Get("pbk"), q.Get("public_key"))
++	if pbk == "" {
++		sni = orDefault(sni, host)
++	}
++	tls := tlsBlock(sni, firstNonEmpty(q.Get("fp"), q.Get("fingerprint")), q.Get("alpn"),
++		isTrue(q.Get("insecure")) || isTrue(q.Get("allowInsecure")))
++	if pbk != "" {
++		tls["reality"] = map[string]any{
++			"enabled":    true,
++			"public_key": pbk,
++			"short_id":   firstNonEmpty(q.Get("sid"), q.Get("short_id")),
++		}
++	}
++	out := map[string]any{
++		"type":        "anytls",
++		"server":      host,
++		"server_port": port,
++		"password":    pass,
++		"tls":         tls,
++	}
++	return store.Node{Tag: firstName(name, host, port), Type: "anytls", Server: host, Outbound: out}, nil
++}
++
+ func parseTrojan(link string) (store.Node, error) {
+ 	user, hostport, name, q, err := splitLink(link, strings.SplitN(link, "://", 2)[0])
+ 	if err != nil {
+--- a/internal/sub/sub_test.go
++++ b/internal/sub/sub_test.go
+@@ -211,3 +211,48 @@
+ 		t.Errorf("alp 解析不对：%v", tls["alpn"])
+ 	}
+ }
++
++// anytls：三条导入入口（分享链接 / Clash YAML / sing-box JSON）都要认。
++func TestParseAnyTLS(t *testing.T) {
++	// 分享链接：带 REALITY
++	link := "anytls://pass123@1.2.3.4:22145?sni=a.example.com&fp=chrome&pbk=PUBKEY&sid=8a3d&type=tcp#AT"
++	res := Parse(link)
++	if len(res.Nodes) != 1 {
++		t.Fatalf("链接没解析出来：%v %v", res.Errs, res.Skipped)
++	}
++	n := res.Nodes[0]
++	if n.Type != "anytls" || n.Outbound["type"] != "anytls" {
++		t.Fatalf("类型不对：%s / %v", n.Type, n.Outbound["type"])
++	}
++	if n.Outbound["password"] != "pass123" || n.Outbound["server_port"] != 22145 {
++		t.Errorf("账号端口不对：%v %v", n.Outbound["password"], n.Outbound["server_port"])
++	}
++	tls, _ := n.Outbound["tls"].(map[string]any)
++	if tls["server_name"] != "a.example.com" {
++		t.Errorf("sni 没落到 server_name：%v", tls["server_name"])
++	}
++	r, _ := tls["reality"].(map[string]any)
++	if r["public_key"] != "PUBKEY" || r["short_id"] != "8a3d" {
++		t.Errorf("reality 没解出来：%v", r)
++	}
++
++	// Clash YAML
++	yaml := "proxies:\n" +
++		"  - name: AT2\n    type: anytls\n    server: 5.6.7.8\n    port: 8443\n    password: pw\n" +
++		"    sni: b.example.com\n    reality-opts:\n      public-key: PK2\n      short-id: ab12\n"
++	res2 := Parse(yaml)
++	if len(res2.Nodes) != 1 || res2.Nodes[0].Type != "anytls" {
++		t.Fatalf("Clash anytls 没解析出来：%v %v", res2.Errs, res2.Nodes)
++	}
++	tls2, _ := res2.Nodes[0].Outbound["tls"].(map[string]any)
++	if r2, _ := tls2["reality"].(map[string]any); r2["public_key"] != "PK2" {
++		t.Errorf("Clash reality 没解出来：%v", tls2)
++	}
++
++	// sing-box JSON
++	doc := `{"outbounds":[{"type":"anytls","tag":"AT3","server":"9.9.9.9","server_port":443,"password":"p3","tls":{"enabled":true,"server_name":"c.example.com"}}]}`
++	res3 := Parse(doc)
++	if len(res3.Nodes) != 1 || res3.Nodes[0].Tag != "AT3" {
++		t.Fatalf("sing-box JSON 的 anytls 没解析出来：%v %v", res3.Errs, res3.Skipped)
++	}
++}
+--- a/internal/sub/clash.go
++++ b/internal/sub/clash.go
+@@ -169,6 +169,20 @@
+ 		sni := firstNonEmpty(cStr(p["sni"]), cStr(p["servername"]), server)
+ 		out["tls"] = tlsBlock(sni, "", cStr(p["alpn"]), insecure)
+ 
++	case "anytls":
++		out["type"] = "anytls"
++		out["password"] = cStr(p["password"])
++		sni := firstNonEmpty(cStr(p["sni"]), cStr(p["servername"]), server)
++		tls := tlsBlock(sni, fp, cStr(p["alpn"]), insecure)
++		if ro := cMap(p["reality-opts"]); ro != nil {
++			tls["reality"] = map[string]any{
++				"enabled":    true,
++				"public_key": cStr(ro["public-key"]),
++				"short_id":   cStr(ro["short-id"]),
++			}
++		}
++		out["tls"] = tls
++
+ 	case "socks5", "socks":
+ 		out["type"] = "socks"
+ 		out["username"] = cStr(p["username"])
+--- a/internal/core/mihomo.go
++++ b/internal/core/mihomo.go
+@@ -365,6 +365,20 @@
+ 		)
+ 		return p, true
+ 
++	case "anytls":
++		p := base("anytls")
++		p = append(p, kv("password", sVal(o, "password")), kv("udp", true))
++		p = append(p, tlsOpts(tls)...)
++		if r := mVal(tls, "reality"); r != nil {
++			if pbk := sVal(r, "public_key"); pbk != "" {
++				p = append(p, kv("reality-opts", omap{
++					kv("public-key", pbk),
++					kv("short-id", sVal(r, "short_id")),
++				}))
++			}
++		}
++		return p, true
++
+ 	case "socks":
+ 		p := base("socks5")
+ 		if u := sVal(o, "username"); u != "" {
+--- a/internal/core/mihomo_test.go
++++ b/internal/core/mihomo_test.go
+@@ -174,3 +174,43 @@
+ 		t.Errorf("旧版 mihomo 的配置里不该出现 naive：\n%s", b)
+ 	}
+ }
++
++// anytls 在 mihomo 里要编成 type: anytls + reality-opts，不然切内核时节点直接消失。
++func TestMihomoAnytls(t *testing.T) {
++	n := store.Node{
++		Tag: "AT", Type: "anytls", Server: "1.2.3.4",
++		Outbound: map[string]any{
++			"type": "anytls", "server": "1.2.3.4", "server_port": 22145, "password": "pw",
++			"tls": map[string]any{
++				"enabled": true, "server_name": "a.example.com",
++				"reality": map[string]any{"enabled": true, "public_key": "PUB", "short_id": "8a3d"},
++				"utls":    map[string]any{"enabled": true, "fingerprint": "chrome"},
++			},
++		},
++	}
++	p, ok := toMihomoProxy(n)
++	if !ok {
++		t.Fatal("anytls 没转成 mihomo 节点")
++	}
++	m := map[string]any{}
++	for _, e := range p {
++		m[e.K] = e.V
++	}
++	if m["type"] != "anytls" || m["password"] != "pw" || m["port"] != 22145 {
++		t.Fatalf("基本字段不对：%v", m)
++	}
++	if m["servername"] != "a.example.com" || m["client-fingerprint"] != "chrome" {
++		t.Errorf("tls 字段没带过去：%v", m)
++	}
++	ro, _ := m["reality-opts"].(omap)
++	if ro == nil {
++		t.Fatalf("reality-opts 没生成：%v", m)
++	}
++	rm := map[string]any{}
++	for _, e := range ro {
++		rm[e.K] = e.V
++	}
++	if rm["public-key"] != "PUB" || rm["short-id"] != "8a3d" {
++		t.Errorf("reality-opts 内容不对：%v", rm)
++	}
++}
+--- a/internal/core/config.go
++++ b/internal/core/config.go
+@@ -26,28 +26,48 @@
+ 
+ // Build 生成完整的 sing-box 配置。
+ // naive 节点只在当前 sing-box 真能跑时写进去（NaiveSupported）：官方 Linux 包缺 cronet 库，写进去是内核 FATAL 退出。
+-// stripNaiveUnsupportedTLS 去掉 naive 出站里 sing-box 不认的 tls 字段。
+-// sing-box 的 naive 出站带了 tls.alpn 或 tls.utls 会直接报 FATAL：
++// naiveTLSSupported 是 sing-box 的 naive 出站唯一认的几个 tls 字段。
++//
++// 别的（alpn / utls / insecure / disable_sni / min_version / max_version / cipher_suites /
++// curve_preferences / fragment / record_fragment / client_certificate / reality / kernel_tls）
++// 一带上就是 FATAL，例如：
+ //
+ //	alpn is not supported on naive outbound
++//	insecure is not supported on naive outbound
+ //	uTLS is not supported on naive outbound
+ //
+-// naive 固定走 HTTP/2，这两项留着也没用。来自订阅（http2://...?alp=、机场 JSON 里的
+-// utls.fingerprint）和旧配置里已经存下的都会在这里被剔掉；只改输出，不动 store 里的原始节点。
++// naive 协议本身固定走 HTTP/2 + 系统信任链，这些设置留着也没用。
++var naiveTLSSupported = map[string]bool{
++	"enabled":          true,
++	"server_name":      true,
++	"certificate":      true,
++	"certificate_path": true,
++	"ech":              true,
++}
++
++// stripNaiveUnsupportedTLS 把 naive 出站的 tls 收窄到 sing-box 认的字段。
++// 订阅里带过来的（机场 JSON 常常塞 alpn + insecure + utls.fingerprint）和旧配置里
++// 已经存下的都会在这里被剔掉；只改输出，不动 store 里的原始节点（面板照旧显示）。
+ func stripNaiveUnsupportedTLS(obj map[string]any) {
+ 	if t, ok := obj["type"].(string); !ok || store.NormalizeNodeType(t) != store.NodeTypeNaive {
+ 		return
+ 	}
+ 	tls, ok := obj["tls"].(map[string]any)
+-	if !ok || (tls["alpn"] == nil && tls["utls"] == nil) {
++	if !ok || len(tls) == 0 {
+ 		return
+ 	}
+ 	clean := make(map[string]any, len(tls))
+ 	for k, v := range tls {
+-		clean[k] = v
++		if naiveTLSSupported[k] {
++			clean[k] = v
++		}
++	}
++	if len(clean) == len(tls) {
++		return
++	}
++	if len(clean) == 0 {
++		clean["enabled"] = true
+ 	}
+-	delete(clean, "alpn")
+-	delete(clean, "utls")
+ 	obj["tls"] = clean
+ }
+ 
+--- a/internal/core/config_test.go
++++ b/internal/core/config_test.go
+@@ -105,8 +105,8 @@
+ 	}
+ }
+ 
+-// sing-box 的 naive 出站不认 tls.alpn / tls.utls，带上就 FATAL。
+-// 订阅里带过来的（http2://...?alp=..、机场 JSON 的 utls.fingerprint）必须被剔掉。
++// sing-box 的 naive 出站只认 tls 里的 enabled / server_name / certificate 等少数几项，
++// alpn、insecure、utls、disable_sni 这些写上去直接 FATAL。机场订阅里恰好都是标配。
+ func TestStripNaiveUnsupportedTLS(t *testing.T) {
+ 	obj := map[string]any{
+ 		"type": "naive", "server": "n.example.com", "server_port": 15744,
+@@ -114,31 +114,41 @@
+ 		"tls": map[string]any{
+ 			"enabled":     true,
+ 			"server_name": "n.example.com",
+-			"alpn":        []string{"h2", "http/1.1"},
++			"insecure":    true,
++			"alpn":        []string{"h3", "h2", "http/1.1"},
+ 			"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
++			"disable_sni": true,
+ 		},
+ 	}
+ 	stripNaiveUnsupportedTLS(obj)
+ 	tls, _ := obj["tls"].(map[string]any)
+-	if tls["alpn"] != nil {
+-		t.Errorf("naive 出站不该带 alpn：%v", tls["alpn"])
+-	}
+-	if tls["utls"] != nil {
+-		t.Errorf("naive 出站不该带 utls：%v", tls["utls"])
++	for _, k := range []string{"alpn", "insecure", "utls", "disable_sni"} {
++		if tls[k] != nil {
++			t.Errorf("naive 出站不该带 %s：%v", k, tls[k])
++		}
+ 	}
+ 	if tls["server_name"] != "n.example.com" || tls["enabled"] != true {
+-		t.Errorf("其他 tls 字段被误删：%v", tls)
++		t.Errorf("白名单字段被误删：%v", tls)
++	}
++
++	// 别的协议一个字都不能动
++	trojan := map[string]any{"type": "trojan", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}, "insecure": true}}
++	stripNaiveUnsupportedTLS(trojan)
++	if trojan["tls"].(map[string]any)["alpn"] == nil || trojan["tls"].(map[string]any)["insecure"] == nil {
++		t.Error("trojan 的 tls 字段被误删了")
+ 	}
+ 
+-	// 别名类型（http2）同样要处理；别的协议不能动
+-	obj2 := map[string]any{"type": "http2", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}}}
+-	stripNaiveUnsupportedTLS(obj2)
+-	if obj2["tls"].(map[string]any)["alpn"] != nil {
++	// http2 是 naive 的别名，同样过滤
++	alias := map[string]any{"type": "http2", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}, "insecure": true}}
++	stripNaiveUnsupportedTLS(alias)
++	if alias["tls"].(map[string]any)["alpn"] != nil {
+ 		t.Error("http2 别名没被当成 naive 处理")
+ 	}
+-	obj3 := map[string]any{"type": "trojan", "tls": map[string]any{"enabled": true, "alpn": []string{"h2"}}}
+-	stripNaiveUnsupportedTLS(obj3)
+-	if obj3["tls"].(map[string]any)["alpn"] == nil {
+-		t.Error("trojan 的 alpn 被误删了")
++
++	// 全都不认识时至少留下 enabled，别让配置缺 tls 块
++	only := map[string]any{"type": "naive", "tls": map[string]any{"alpn": []string{"h2"}}}
++	stripNaiveUnsupportedTLS(only)
++	if only["tls"].(map[string]any)["enabled"] != true {
++		t.Errorf("tls 被清空后应补 enabled：%v", only["tls"])
+ 	}
+ }
+--- a/internal/panel/ui.go
++++ b/internal/panel/ui.go
+@@ -296,7 +296,7 @@
+         <textarea class="i" id="sub-text" placeholder="ss://...&#10;vmess://...&#10;vless://...&#10;naive+https://..."></textarea>
+         <div class="row" style="margin-top:10px">
+           <button class="btn" id="sub-paste">解析粘贴内容</button>
+-          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive</span>
++          <span class="hint" id="sub-info">支持 ss / vmess / vless（含 REALITY）/ trojan / hysteria2 / tuic / naive（含 http2://）/ anytls</span>
+         </div>
+       </div>
+       <div class="card">
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ ## 未发布
+ 
++- 订阅导入与节点渲染支持 anytls：sing-box JSON / Clash YAML / `anytls://` 分享链接三条入口都认，
++  两个内核都能用（sing-box 1.14 原生支持；mihomo 渲染成 `type: anytls` + `reality-opts`），
++  对外订阅也会把 anytls 节点编回链接。
++
+ - 修 sing-box 下 naive 节点又一类校验失败：`insecure is not supported on naive outbound`。
+   机场订阅里的 naive 节点几乎都带 `alpn` / `insecure: true` / `utls.fingerprint`，而 sing-box 的
+   naive 出站走 cronet，tls 块只认 `enabled` / `server_name` / `certificate` / `certificate_path` / `ech`，
