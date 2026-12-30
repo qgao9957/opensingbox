@@ -1,1 +1,30 @@
-__WF__
+name: patch-ui-v2
+
+on: workflow_dispatch
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: 打补丁
+        run: |
+          cat .github/patches/ui-v2.part1 .github/patches/ui-v2.part2 | base64 -d > /tmp/ui.patch.xz
+          xz -d /tmp/ui.patch.xz
+          git apply -p1 --verbose /tmp/ui.patch
+      - name: 构建与检查
+        run: |
+          gofmt -l . | tee /tmp/fmt.txt
+          go build ./...
+          go vet ./...
+          go test ./...
+      - name: 提交
+        run: |
+          git config user.name "opensingbox-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "面板：新布局（复刻 Open-Box）——概览硬件/探测/流量图、策略与订阅卡片、连接明细与路由、设置分页" || echo "没有变化"
+          git push
