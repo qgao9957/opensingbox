@@ -17,11 +17,23 @@ const ClashAPI = "127.0.0.1:9090"
 
 // RuleSet 是内置的分流规则集来源（sing-box 官方 rule-set 仓库）。
 var RuleSet = struct {
-	GeoSiteCN string
-	GeoIPCN   string
+	GeoSiteCN     string
+	GeoIPCN       string
+	GeoSiteGlobal string
 }{
-	GeoSiteCN: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-	GeoIPCN:   "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+	GeoSiteCN:     "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+	GeoIPCN:       "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+	GeoSiteGlobal: "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs",
+}
+
+// globalRuleSetFile 是「国外」那一类用的境外规则集文件名（放在 RuleSetDir 下）。
+const globalRuleSetFile = "geosite-global.srs"
+
+// hasLocalRuleSet 判断规则集是否已经下载到本地。
+// 「国外」这条规则只在本地有文件时才挂上，避免内核启动时去远端拉、拉不到就起不来。
+func hasLocalRuleSet(name string) bool {
+	fi, err := os.Stat(filepath.Join(RuleSetDir(), name))
+	return err == nil && fi.Size() > 0
 }
 
 // Build 生成完整的 sing-box 配置。
@@ -199,28 +211,61 @@ func Build(s *store.Settings) (map[string]any, error) {
 		}
 	}
 	routeRules = append(routeRules, map[string]any{"ip_is_private": true, "outbound": "direct"})
+	needGlobal := false
 	if mode == store.ModeRule {
-		// 先按类别识别分流：YouTube / Telegram / Netflix … 明确走代理组，
+		// 按类别识别分流：Speed / AI / YouTube / TikTok … 明确走各自的出口，
 		// 免得被后面的 geosite-cn / geoip-cn 误判成直连（Telegram 的 IP 段尤其容易）。
+		// 顺序来自「策略设置」里的命中顺序；「国内」的规则集规则也按它在列表里的位置插入，
+		// 「其他」是兜底，永远放在最后。
+		cnOut := "direct"
 		if final != "direct" {
-			for _, g := range TrafficGroups {
-				// 每类可以单独指定出口（面板「分流策略」里改），没指定就跟随当前策略
-				out := GroupOutbound(s.GroupRoutes, g.Name, final, nodeTags, false)
-				if out == "direct" {
-					continue
-				}
-				if len(g.Domains) > 0 {
-					routeRules = append(routeRules, map[string]any{"domain_suffix": g.Domains, "outbound": out})
-				}
-				if len(g.CIDRs) > 0 {
-					routeRules = append(routeRules, map[string]any{"ip_cidr": g.CIDRs, "outbound": out})
-				}
+			if g, ok := FindGroup("国内"); ok {
+				cnOut = GroupOutbound(s.GroupRoutes, g, final, nodeTags, false)
 			}
 		}
-		routeRules = append(routeRules,
-			map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": "direct"},
-			map[string]any{"rule_set": []string{"geoip-cn"}, "outbound": "direct"},
-		)
+		cnRules := func() []any {
+			return []any{
+				map[string]any{"rule_set": []string{"geosite-cn"}, "outbound": cnOut},
+				map[string]any{"rule_set": []string{"geoip-cn"}, "outbound": cnOut},
+			}
+		}
+		cnDone := false
+		for _, g := range OrderedGroups(s.UI.Strategy.RuleOrder) {
+			if g.Kind == GroupFinal {
+				continue
+			}
+			if g.Kind == GroupCN {
+				if !cnDone {
+					routeRules = append(routeRules, cnRules()...)
+					cnDone = true
+				}
+				continue
+			}
+			out := GroupOutbound(s.GroupRoutes, g, final, nodeTags, false)
+			if out == "direct" {
+				continue
+			}
+			if len(g.Domains) > 0 {
+				routeRules = append(routeRules, map[string]any{"domain_suffix": g.Domains, "outbound": out})
+			}
+			if len(g.CIDRs) > 0 {
+				routeRules = append(routeRules, map[string]any{"ip_cidr": g.CIDRs, "outbound": out})
+			}
+			// 境外兜底规则集只在本地有文件时才挂上：远端规则集拉不到会让内核起不来
+			if g.Kind == GroupGlobal && hasLocalRuleSet(globalRuleSetFile) {
+				needGlobal = true
+				routeRules = append(routeRules, map[string]any{"rule_set": []string{"geosite-global"}, "outbound": out})
+			}
+		}
+		if !cnDone {
+			routeRules = append(routeRules, cnRules()...)
+		}
+		// 其他 = 兜底：没被上面任何一类命中的流量
+		if final != "direct" {
+			if g, ok := FindGroup("其他"); ok {
+				routeFinal = GroupOutbound(s.GroupRoutes, g, final, nodeTags, false)
+			}
+		}
 	}
 
 	cfg := map[string]any{
@@ -259,7 +304,7 @@ func Build(s *store.Settings) (map[string]any, error) {
 		"outbounds": outbounds,
 		"route": map[string]any{
 			"rules":                   routeRules,
-			"rule_set":                routeRuleSets(mode),
+			"rule_set":                routeRuleSets(mode, needGlobal),
 			"final":                   routeFinal,
 			"auto_detect_interface":   true,
 			"default_domain_resolver": "dns-direct",
@@ -308,14 +353,32 @@ func procRule(procs []string, outbound string) map[string]any {
 // RouteFollow 表示「这类流量跟随当前代理策略」（等价于没单独指定）。
 const RouteFollow = "follow"
 
+// GroupRoute 返回某一类流量在面板上该显示的取值（没设置时用类别的默认值）。
+func GroupRoute(routes map[string]string, g TrafficGroup) string {
+	if r := strings.TrimSpace(routes[g.Name]); r != "" {
+		return r
+	}
+	if g.Default == "direct" {
+		return "direct"
+	}
+	return RouteFollow
+}
+
 // GroupOutbound 决定某一类流量最终走哪个出口。
 //
 // 取值：follow（跟随当前策略）/ direct（直连）/ auto（自动优选）/ balance（负载均衡）/
 // 某个节点 tag。单条规则直接指向节点 tag 在两个内核里都合法（节点本身就是出站），
 // 所以「Netflix 固定走某个节点」不需要额外造一个策略组。
 // 指定的节点被跳过（比如 sing-box 跑不了 naive）时退回跟随当前策略，避免配置校验不过。
-func GroupOutbound(routes map[string]string, group, fallback string, names []string, withBalance bool) string {
-	r := strings.TrimSpace(routes[group])
+func GroupOutbound(routes map[string]string, g TrafficGroup, fallback string, names []string, withBalance bool) string {
+	r := strings.TrimSpace(routes[g.Name])
+	if r == "" {
+		if g.Default == "direct" {
+			r = "direct"
+		} else {
+			r = RouteFollow
+		}
+	}
 	switch r {
 	case "", RouteFollow:
 		return fallback
@@ -339,29 +402,90 @@ func GroupOutbound(routes map[string]string, group, fallback string, names []str
 }
 
 // TrafficGroup 是一类需要单独识别分流的流量（机场套餐里最常被问的几类）。
+//
+// Kind 决定这一类怎么落到规则里：
+//
+//	""        普通类别，只按 Domains / CIDRs 匹配
+//	"global"  其余境外流量：先按 Domains / CIDRs 匹配，再挂 geosite-geolocation-!cn 规则集
+//	"cn"      国内流量：geosite-cn + geoip-cn 两条规则集的出口（默认直连）
+//	"final"   兜底：没被上面任何一类命中的流量（默认跟随当前策略）
 type TrafficGroup struct {
 	Name    string   // 面板里显示的名字
 	Domains []string // 命中的域名后缀
 	CIDRs   []string // 少数只有 IP 段的（如 Telegram）
+	Kind    string
+	Default string // 没单独指定时的出口：direct / ""（跟随当前策略）
 }
+
+const (
+	GroupNormal = ""
+	GroupGlobal = "global"
+	GroupCN     = "cn"
+	GroupFinal  = "final"
+)
 
 // TrafficGroups 是内置的分流识别表：面板上会把这几类流量各自走哪个出口显示出来。
+// 顺序就是默认的规则命中顺序（越靠前越先匹配），用户可以在「策略设置」里调整。
 // 只用域名/IP 后缀，不依赖在线规则集，断网/机场被墙也能正常启动。
 var TrafficGroups = []TrafficGroup{
+	{Name: "Speed", Domains: []string{"speedtest.net", "fast.com", "speed.cloudflare.com", "openspeedtest.com", "librespeed.org", "nperf.com"}},
+	{Name: "AI", Domains: []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com", "anthropic.com", "claude.ai", "perplexity.ai", "copilot.microsoft.com", "generativelanguage.googleapis.com", "huggingface.co", "midjourney.com", "poe.com"}},
 	{Name: "YouTube", Domains: []string{"youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "youtube-nocookie.com"}},
-	{Name: "Telegram", Domains: []string{"telegram.org", "telegram.me", "t.me", "tdesktop.com", "telesco.pe"}, CIDRs: []string{"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "95.161.64.0/20"}},
+	{Name: "TikTok", Domains: []string{"tiktok.com", "tiktokv.com", "tiktokcdn.com", "ibytedapm.com", "byteoversea.com", "muscdn.com", "musical.ly"}},
 	{Name: "Netflix", Domains: []string{"netflix.com", "netflix.net", "nflxext.com", "nflximg.com", "nflximg.net", "nflxso.net", "nflxvideo.net"}},
-	{Name: "Disney+", Domains: []string{"disneyplus.com", "disney-plus.net", "dssott.com", "bamgrid.com"}},
-	{Name: "OpenAI / ChatGPT", Domains: []string{"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com"}},
-	{Name: "Google", Domains: []string{"google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "ggpht.com", "gmail.com"}},
 	{Name: "GitHub", Domains: []string{"github.com", "githubusercontent.com", "githubassets.com", "ghcr.io"}},
+	{Name: "Google", Domains: []string{"google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "ggpht.com", "gmail.com"}},
+	{Name: "Microsoft", Domains: []string{"microsoft.com", "microsoftonline.com", "live.com", "office.com", "windowsupdate.com", "msftconnecttest.com", "msftncsi.com", "bing.com", "azure.com", "xboxlive.com"}},
+	{Name: "Apple", Domains: []string{"apple.com", "icloud.com", "mzstatic.com", "cdn-apple.com", "appstore.com", "itunes.com", "me.com"}},
+	{Name: "Games", Domains: []string{"steampowered.com", "steamstatic.com", "steamcommunity.com", "epicgames.com", "unrealengine.com", "ea.com", "blizzard.com", "battlenet.com", "playstation.com", "playstation.net", "nintendo.com", "riotgames.com", "leagueoflegends.com", "ubisoft.com", "rockstargames.com"}},
+	// 国外：Telegram 这类只有 IP 段的境外服务归到这里，再加 geosite-geolocation-!cn 兜住其余境外域名
+	{Name: "国外", Kind: GroupGlobal,
+		Domains: []string{"telegram.org", "telegram.me", "t.me", "tdesktop.com", "telesco.pe"},
+		CIDRs:   []string{"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "149.154.160.0/20", "95.161.64.0/20"}},
+	{Name: "国内", Kind: GroupCN, Default: "direct"},
+	{Name: "其他", Kind: GroupFinal},
 }
 
-func routeRuleSets(mode string) []any {
+// FindGroup 按名字找类别。
+func FindGroup(name string) (TrafficGroup, bool) {
+	for _, g := range TrafficGroups {
+		if g.Name == name {
+			return g, true
+		}
+	}
+	return TrafficGroup{}, false
+}
+
+// OrderedGroups 按给定的名字顺序返回类别表：表里没有的名字忽略，
+// 没出现在 order 里的类别按内置顺序补在后面（保证一类都不会漏）。
+func OrderedGroups(order []string) []TrafficGroup {
+	if len(order) == 0 {
+		return append([]TrafficGroup(nil), TrafficGroups...)
+	}
+	out := make([]TrafficGroup, 0, len(TrafficGroups))
+	seen := make(map[string]bool, len(order))
+	for _, name := range order {
+		if seen[name] {
+			continue
+		}
+		if g, ok := FindGroup(name); ok {
+			seen[name] = true
+			out = append(out, g)
+		}
+	}
+	for _, g := range TrafficGroups {
+		if !seen[g.Name] {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+func routeRuleSets(mode string, withGlobal bool) []any {
 	if store.NormalizeMode(mode) != store.ModeRule {
 		return []any{}
 	}
-	return ruleSets()
+	return ruleSets(withGlobal)
 }
 
 func proxyDetour(final string) string {
@@ -449,7 +573,7 @@ func RuleSetDir() string { return filepath.Join(store.DataDir(), "ruleset") }
 
 // ruleSets 优先用安装时下载到本地的规则集：启动更快，也不依赖任何出站能连通。
 // 本地文件缺失时退回远程地址，保证面板改配置后仍能起来。
-func ruleSets() []any {
+func ruleSets(withGlobal bool) []any {
 	items := []struct {
 		tag  string
 		url  string
@@ -457,6 +581,13 @@ func ruleSets() []any {
 	}{
 		{"geosite-cn", RuleSet.GeoSiteCN, "geosite-cn.srs"},
 		{"geoip-cn", RuleSet.GeoIPCN, "geoip-cn.srs"},
+	}
+	if withGlobal {
+		items = append(items, struct {
+			tag  string
+			url  string
+			file string
+		}{"geosite-global", RuleSet.GeoSiteGlobal, globalRuleSetFile})
 	}
 	out := make([]any, 0, len(items))
 	for _, it := range items {

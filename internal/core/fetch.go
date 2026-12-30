@@ -25,7 +25,9 @@ const (
 
 	geositeURL = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs"
 	geoipURL   = "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
-	webURL     = "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"
+	// 「国外」那一类用的境外规则集（geolocation-!cn），拉不到只会让「国外」这条规则不生效
+	geositeGlobalURL = "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn.srs"
+	webURL           = "https://github.com/Zephyruso/zashboard/releases/latest/download/dist.zip"
 )
 
 // FetchOptions 控制 fetch-core 拉什么。
@@ -320,6 +322,7 @@ func FetchCore(o FetchOptions) ([]string, error) {
 		for _, item := range []struct{ name, url string }{
 			{"geosite-cn.srs", geositeURL},
 			{"geoip-cn.srs", geoipURL},
+			{globalRuleSetFile, geositeGlobalURL},
 		} {
 			dst := filepath.Join(RuleSetDir(), item.name)
 			if _, err := os.Stat(dst); err == nil && !o.Force {

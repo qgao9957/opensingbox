@@ -148,26 +148,61 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	case store.ModeDirect:
 		rules = append(rules, "MATCH,DIRECT")
 	default:
-		rules = append(rules, "GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT")
-		// 按类别识别分流，国内直连规则之后、兜底之前：
-		// YouTube / Telegram / Netflix 这些明确走代理组（不会因为 IP 段被判成国内直连）。
-		if len(names) > 0 {
-			for _, g := range TrafficGroups {
-				out := GroupOutbound(s.GroupRoutes, g.Name, forceProxy, names, true)
-				if out == "direct" {
-					out = "DIRECT" // mihomo 的内置直连策略要大写，写 direct 会报 proxy not found
-				}
-				for _, d := range g.Domains {
-					rules = append(rules, "DOMAIN-SUFFIX,"+d+","+out)
-				}
-				for _, c := range g.CIDRs {
-					rules = append(rules, "IP-CIDR,"+c+","+out+",no-resolve")
-				}
+		// 按类别识别分流放在国内直连之前：YouTube / Telegram / Netflix 这些
+		// 明确走自己的出口，不会被 GEOSITE,cn / GEOIP,CN 抢走。
+		// 顺序来自「策略设置」里的命中顺序；「国内」也按它在列表里的位置插入，「其他」永远垫底。
+		outOf := func(g TrafficGroup) string {
+			out := GroupOutbound(s.GroupRoutes, g, forceProxy, names, true)
+			if out == "direct" {
+				// mihomo 的内置直连策略要大写，写 direct 会报 proxy not found
+				return "DIRECT"
 			}
-			rules = append(rules, "MATCH,"+forceProxy)
-		} else {
-			rules = append(rules, "MATCH,DIRECT")
+			return out
 		}
+		cnOut := "DIRECT"
+		if len(names) > 0 {
+			if g, ok := FindGroup("国内"); ok {
+				cnOut = outOf(g)
+			}
+		}
+		cnDone := false
+		for _, g := range OrderedGroups(s.UI.Strategy.RuleOrder) {
+			if g.Kind == GroupFinal {
+				continue
+			}
+			if g.Kind == GroupCN {
+				if !cnDone {
+					rules = append(rules, "GEOSITE,cn,"+cnOut, "GEOIP,CN,"+cnOut)
+					cnDone = true
+				}
+				continue
+			}
+			out := outOf(g)
+			if out == "DIRECT" {
+				continue
+			}
+			for _, d := range g.Domains {
+				rules = append(rules, "DOMAIN-SUFFIX,"+d+","+out)
+			}
+			for _, c := range g.CIDRs {
+				rules = append(rules, "IP-CIDR,"+c+","+out+",no-resolve")
+			}
+			// 其余境外域名：mihomo 自带 geosite 库，直接写规则即可
+			if g.Kind == GroupGlobal {
+				rules = append(rules, "GEOSITE,geolocation-!cn,"+out)
+			}
+		}
+		if !cnDone {
+			rules = append(rules, "GEOSITE,cn,"+cnOut, "GEOIP,CN,"+cnOut)
+		}
+		finalOut := "DIRECT"
+		if len(names) > 0 {
+			finalOut = forceProxy
+			if g, ok := FindGroup("其他"); ok {
+				finalOut = outOf(g)
+			}
+		}
+		rules = append(rules, "MATCH,"+finalOut)
 	}
 	root = append(root, kv("rules", rules))
 	return root, skipped, nil

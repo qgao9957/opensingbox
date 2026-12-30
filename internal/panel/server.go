@@ -93,6 +93,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/nodes/select", sv.auth(sv.handleSelect))
 	mux.HandleFunc("/api/latency", sv.auth(sv.handleLatency))
 	mux.HandleFunc("/api/traffic", sv.auth(sv.handleTraffic))
+	mux.HandleFunc("/api/traffic/prefs", sv.auth(sv.handleTrafficPrefs))
 	mux.HandleFunc("/api/overview", sv.auth(sv.handleOverview))
 	mux.HandleFunc("/api/probes", sv.auth(sv.handleProbes))
 	mux.HandleFunc("/api/conns", sv.auth(sv.handleConns))

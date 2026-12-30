@@ -450,6 +450,7 @@ type UIV2 struct {
 	ScoreTh    [2]int     `json:"score_th"`
 	IPv6Test   bool       `json:"ipv6_test"`
 	Sites      []TestSite `json:"sites"`
+	Strategy   StrategyUI `json:"strategy"`
 	// 后端设置
 	AutoStart    bool     `json:"auto_start"`
 	AutoRestart  AutoPlan `json:"auto_restart"`
@@ -478,6 +479,21 @@ type UIV2 struct {
 	GeoUpdated   string   `json:"geo_updated"`
 }
 
+// StrategyUI 是「代理 → 策略」页的显示与命中顺序设置。
+//
+//	Sort       排序方式：default（内置顺序）/ name（按名称）/ rules（按规则条数）/ route（按当前出口）
+//	GroupBySub 按订阅分组显示
+//	CardWidth  卡片最小宽度（px），窄屏会自动退成单列
+//	Order      显示顺序（不影响规则命中）
+//	RuleOrder  规则命中顺序（排在前面的类别先匹配，会影响实际出口）
+type StrategyUI struct {
+	Sort       string   `json:"sort"`
+	GroupBySub bool     `json:"group_by_sub"`
+	CardWidth  int      `json:"card_width"`
+	Order      []string `json:"order"`
+	RuleOrder  []string `json:"rule_order"`
+}
+
 // DefaultUI 返回新版面板的默认配置。
 func DefaultUI() UIV2 {
 	return UIV2{
@@ -499,6 +515,7 @@ func DefaultUI() UIV2 {
 			{Key: "telegram", Name: "Telegram", URL: "https://telegram.org", Direct: true},
 		},
 		AutoStart:    true,
+		Strategy:     StrategyUI{Sort: "default", CardWidth: 155},
 		AutoRestart:  AutoPlan{On: false, Days: 1, Time: "04:00"},
 		AutoUpdate:   AutoPlan{On: false, Days: 1, Time: "04:00"},
 		Ident:        Ident{Icon: "router", Name: "opensingbox", Region: "auto"},
@@ -551,6 +568,14 @@ func (u *UIV2) Normalize() {
 	}
 	if u.IPv6Proxy == "" {
 		u.IPv6Proxy = d.IPv6Proxy
+	}
+	switch u.Strategy.Sort {
+	case "default", "name", "rules", "route":
+	default:
+		u.Strategy.Sort = d.Strategy.Sort
+	}
+	if u.Strategy.CardWidth < 100 || u.Strategy.CardWidth > 400 {
+		u.Strategy.CardWidth = d.Strategy.CardWidth
 	}
 	if u.SpeedURL == "" {
 		u.SpeedURL = d.SpeedURL

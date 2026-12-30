@@ -26,7 +26,9 @@ main{flex:1;min-width:0;padding:14px 16px 70px}
 .pill b{color:var(--txt);font-weight:600}
 .spacer{flex:1}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
-.card h3{margin:0 0 10px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card h3{margin:0 0 10px;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden}
+.card h3 .r{flex:0 0 auto}
+.card h3 .badge{white-space:nowrap}
 .card h3 .r{margin-left:auto;font-weight:400;font-size:12px;color:var(--mut);display:flex;gap:8px;align-items:center}
 .grid{display:grid;gap:12px}
 .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -80,6 +82,11 @@ pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:1
 .flex{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .empty{color:var(--mut);font-size:12.5px;padding:14px 0;text-align:center}
 .mini-dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:4px}
+.modal{position:fixed;inset:0;background:rgba(5,10,16,.68);display:none;align-items:center;justify-content:center;z-index:120;padding:16px}
+.modal.on{display:flex}
+.mbox{background:var(--card);border:1px solid var(--line);border-radius:16px;width:100%;max-width:640px;max-height:86vh;overflow:auto;padding:16px}
+.oitem{display:flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid var(--line);border-radius:9px;background:var(--card2);margin-bottom:6px;font-size:12.5px}
+.oitem span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style></head><body>
 <div id="app">
 <aside class="rail">
@@ -95,9 +102,10 @@ pre{background:#0f1822;border:1px solid var(--line);border-radius:10px;padding:1
   <div id="view"><div class="empty">加载中…</div></div>
 </main>
 </div>
+<div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:''};
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null};
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
@@ -248,8 +256,55 @@ function outLabel(v){
  return m[v]||v||'—';
 }
 function groupIcon(n){
- var k={'YouTube':'▶','Telegram':'✈','Netflix':'🎬','Disney+':'🏰','OpenAI / ChatGPT':'🤖','Google':'🔍','GitHub':'🐙'};
+ var k={'Speed':'⚡','AI':'🤖','YouTube':'▶','TikTok':'🎵','Netflix':'🎬','GitHub':'🐙','Google':'🔍','Microsoft':'🪟','Apple':'🍎','Games':'🎮','国外':'🌍','国内':'🇨🇳','其他':'✦'};
  return k[n]||'◆';
+}
+function loadStrat(cb){api('/api/traffic/prefs').then(function(d){S.strat=d||{};if(cb)cb()}).catch(function(){S.strat=S.strat||{};if(cb)cb()})}
+function stratCfg(){var st=(S.strat&&S.strat.strategy)||{};return {sort:st.sort||'default',group_by_sub:!!st.group_by_sub,card_width:st.card_width||155}}
+function stratOrder(){if(S.strat&&S.strat.order&&S.strat.order.length)return S.strat.order.slice();return (S.groups||[]).map(function(g){return g.name})}
+function stratRule(){if(S.strat&&S.strat.rule&&S.strat.rule.length)return S.strat.rule.slice();return (S.groups||[]).map(function(g){return g.name})}
+function dotsBySub(){
+ var bySrc={};
+ (S.nodes||[]).forEach(function(n){var k=n.source||'未分组';(bySrc[k]=bySrc[k]||[]).push(n)});
+ var keys=Object.keys(bySrc);
+ if(!keys.length)return '<div class="mini" style="margin-top:8px">没有节点</div>';
+ var h='';
+ keys.forEach(function(k){
+  h+='<div class="mini" style="margin-top:8px">'+esc(k)+' <span style="opacity:.55">'+bySrc[k].length+'</span></div>'+dotsFor(bySrc[k],18);
+ });
+ return h;
+}
+function openModal(h){$('mbox').innerHTML=h;$('modal').className='modal on'}
+function closeModal(){var m=$('modal');if(m)m.className='modal'}
+function orderList(list,kind){
+ var h='';
+ list.forEach(function(n,i){
+  h+='<div class="oitem"><button class="sm" data-act="omove" data-k="'+kind+'" data-i="'+i+'" data-d="-1">↑</button>'
+   +'<button class="sm" data-act="omove" data-k="'+kind+'" data-i="'+i+'" data-d="1">↓</button>'
+   +'<span>'+groupIcon(n)+' '+esc(n)+'</span></div>';
+ });
+ if(!list.length)h='<div class="mini">没有类别</div>';
+ return h;
+}
+function paintOrderLists(){
+ var o=$('stOrder'),r=$('stRule');
+ if(o)o.innerHTML=orderList(stratOrder(),'o');
+ if(r)r.innerHTML=orderList(stratRule(),'r');
+}
+function openStrat(){
+ loadStrat(function(){
+  var cfg=stratCfg();
+  var h='<h3>策略设置<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+   +'<div class="flex"><span class="sect" style="margin:0;min-width:96px">排序方式</span><select id="stSort">'+opt('',[['default','默认顺序'],['name','按名称'],['rules','按规则条数'],['route','按当前出口']],cfg.sort)+'</select></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:96px">按订阅分组</span><button class="switch'+(cfg.group_by_sub?' on':'')+'" id="stGroup" data-bool="1"><i></i></button><span class="mini">卡片里的节点圆点按订阅分开显示</span></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:96px">卡片最小宽度</span><input type="number" id="stW" value="'+esc(cfg.card_width)+'" style="width:92px"><span class="mini">px（100~400）</span>'
+   +'<button class="sm" data-act="stwidth" data-v="130">窄</button><button class="sm" data-act="stwidth" data-v="155">标准</button><button class="sm" data-act="stwidth" data-v="240">宽</button></div>'
+   +'<div class="hr"></div>'
+   +'<div class="grid g2"><div><div class="sect">显示排序</div><div id="stOrder">'+orderList(stratOrder(),'o')+'</div></div>'
+   +'<div><div class="sect">命中规则排序<span class="mini" style="margin-left:6px">越靠上越先匹配</span></div><div id="stRule">'+orderList(stratRule(),'r')+'</div></div></div>'
+   +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="savestrat">保存</button><button data-act="closemodal">取消</button><span class="mini">改命中顺序会重新下发内核配置</span></div>';
+  openModal(h);
+ });
 }
 function globalOptions(cur){
  var h='';
@@ -280,19 +335,26 @@ function renderProxy(){
   +'<button class="tab'+(tab==='node'?' on':'')+'" data-tk="proxy" data-tab="node">节点 ('+(S.nodes.length)+')</button>'
   +'<button class="tab'+(tab==='sub'?' on':'')+'" data-tk="proxy" data-tab="sub">订阅 ('+((S.subGroups||[]).length)+')</button></div>';
  if(tab==='policy'){
+  if(!S.strat){loadStrat(function(){if(S.page==='proxy'&&S.tab.proxy==='policy')renderProxy()})}
+  var cfg=stratCfg(),groups=(S.groups||[]).slice();
+  if(cfg.sort==='name')groups.sort(function(a,b){return String(a.name).localeCompare(String(b.name),'zh')});
+  if(cfg.sort==='rules')groups.sort(function(a,b){return ((b.domains||0)+(b.cidrs||0))-((a.domains||0)+(a.cidrs||0))});
+  if(cfg.sort==='route')groups.sort(function(a,b){return String(a.out||'').localeCompare(String(b.out||''),'zh')});
   var cur=S.status.selected||'auto';
-  html+='<div class="card" style="margin-bottom:12px"><h3>当前策略<span class="r">负载均衡池 '+((S.status.balance_pool)||0)+' 个节点</span></h3>'
+  html+='<div class="card" style="margin-bottom:12px"><h3>当前策略<span class="r"><button class="sm" data-act="strat">策略设置</button>负载均衡池 '+((S.status.balance_pool)||0)+' 个节点</span></h3>'
    +'<div class="flex"><select data-sel="global" style="min-width:260px">'+globalOptions(cur)+'</select>'
    +'<span class="mini">'+(S.status.core==='sing-box'?'sing-box 没有 load-balance 出站，“负载均衡”会按自动优选走；要真轮询请切 mihomo 内核':'mihomo 的负载均衡按 round-robin 在优选池里轮询')+'</span></div></div>';
-  html+='<div class="grid g2">';
-  (S.groups||[]).forEach(function(g){
+  html+='<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax('+Math.max(100,Math.min(400,cfg.card_width))+'px,1fr))">';
+  groups.forEach(function(g){
    var outName=g.out||'auto';
-   html+='<div class="card"><h3><span style="opacity:.9">'+groupIcon(g.name)+'</span>'+esc(g.name)+'<span class="r"><span class="badge">'+(g.domains||0)+' 域名 / '+(g.cidrs||0)+' 网段</span></span></h3>'
+   var tip=g.kind==='global'?'境外兜底：Telegram 等已知服务按域名/IP 命中，其余境外域名走 geosite 规则集':(g.kind==='cn'?'国内流量（geosite-cn / geoip-cn）':(g.kind==='final'?'没被上面任何一类命中的流量':''));
+   html+='<div class="card"><h3><span style="opacity:.9">'+groupIcon(g.name)+'</span>'+esc(g.name)+'<span class="r"><span class="badge">'+((g.domains||0)?(g.domains+' 域名'):(g.kind?'规则集':'0 域名'))+(g.cidrs?' / '+g.cidrs+' 网段':'')+'</span></span></h3>'
     +'<div class="flex"><select data-group="'+esc(g.name)+'" onchange="setGroupRoute(this)" style="flex:1;min-width:0">'+routeOptions(g.route||'follow')+'</select></div>'
     +'<div class="kv" style="margin-top:8px"><span>当前出口</span><b>'+esc(outLabel(outName))+'</b></div>'
-    +dotsFor(sorted().slice(0,24),24)+'</div>';
+    +(tip?'<div class="mini" style="margin-top:2px">'+esc(tip)+'</div>':'')
+    +(cfg.group_by_sub?dotsBySub():dotsFor(sorted().slice(0,18),18))+'</div>';
   });
-  if(!(S.groups||[]).length)html+='<div class="card"><div class="empty">没有分流类别</div></div>';
+  if(!groups.length)html+='<div class="card"><div class="empty">没有分流类别</div></div>';
   html+='</div>';
  } else if(tab==='node'){
   var pool=(S.nodes||[]).filter(function(n){return n.pool});
@@ -415,7 +477,8 @@ function renderSetting(){
  } else if(tab==='route'){
   html+='<div class="card"><h3>目标分流<span class="r">每类流量单独指定出口</span></h3><table><thead><tr><th>类别</th><th>规则</th><th class="r">出口</th></tr></thead><tbody>';
   (S.groups||[]).forEach(function(g){
-   html+='<tr><td><b>'+esc(g.name)+'</b></td><td class="mini">'+esc((g.domains||0)+' 条规则')+'</td>'
+   var rl=g.kind==='cn'?'geosite-cn / geoip-cn':(g.kind==='final'?'兜底（其余流量）':((g.domains||0)+' 条域名'+(g.cidrs?(' / '+g.cidrs+' 网段'):'')+(g.kind==='global'?' + 境外规则集':'')));
+   html+='<tr><td><b>'+esc(g.name)+'</b></td><td class="mini">'+esc(rl)+'</td>'
     +'<td class="r"><select data-group="'+esc(g.name)+'" onchange="setGroupRoute(this)">'+routeOptions(g.route||'follow')+'</select></td></tr>'});
   if(!(S.groups||[]).length)html+='<tr><td colspan="3" class="empty">没有分流类别</td></tr>';
   html+='</tbody></table></div>';
@@ -609,6 +672,7 @@ function doImport(el){
  r.readAsText(f);
 }
 document.addEventListener('click',function(ev){
+ if(ev.target&&ev.target.id==='modal'){closeModal();return}
  var el=ev.target.closest?ev.target.closest('[data-bool]'):null;
  if(el){el.classList.toggle('on');ev.preventDefault();ev.stopPropagation();}
 },true);
@@ -644,6 +708,17 @@ function act(name,d,el){
  if(name==='saveTun'){api('/api/settings','PUT',{tun:{address:$('tunaddr').value.trim(),stack:$('tunstack').value,mtu:Number($('tunmtu').value||0)}}).then(function(){toast('TUN 参数已应用');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='updgeo'){toast('Geo 数据随内核更新一起拉取，正在更新内核…');api('/api/update','POST',{core:true,force:true}).then(function(){toast('内核与 Geo 数据已更新');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='unlock'){toast('当前没有启用解锁匹配的分流，先到「目标分流」开启');return}
+ if(name==='strat'){openStrat();return}
+ if(name==='closemodal'){closeModal();return}
+ if(name==='omove'){var kk=d.k==='o'?'order':'rule';var arr=kk==='order'?stratOrder():stratRule();var i=Number(d.i),j=i+Number(d.d);
+  if(j<0||j>=arr.length)return;var tmp=arr[i];arr[i]=arr[j];arr[j]=tmp;
+  S.strat=S.strat||{};
+  if(kk==='order'){S.strat.order=arr}else{S.strat.rule=arr}
+  paintOrderLists();return}
+ if(name==='stwidth'){var we=$('stW');if(we)we.value=d.v;return}
+ if(name==='savestrat'){var soi=$('stSort'),gw=$('stGroup'),ww=$('stW');if(!soi)return;
+  var body={sort:soi.value,group_by_sub:!!(gw&&gw.classList.contains('on')),card_width:Number(ww.value||155),order:stratOrder(),rule_order:stratRule()};
+  api('/api/traffic/prefs','POST',body).then(function(r){S.strat={strategy:r.strategy||body,order:body.order,rule:body.rule_order};closeModal();toast('策略设置已保存'+(r&&r.warn?'：'+r.warn:''));refresh()}).catch(function(e){toast('保存失败：'+e.message)});return}
  if(name==='goPwd'){S.tab.set='panel';var w=document.querySelector('[data-tk="set"][data-tab="panel"]');if(w)w.click();setTimeout(function(){var e=$('pwd');if(e)e.focus()},200);return}
  if(name==='core'){toast('切换内核…');api('/api/settings','PUT',{core:d.core}).then(function(){return api('/api/core/restart','POST',{})}).then(function(){toast('已切换并重启');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='updcheck'){api('/api/update?force=1').then(function(d){
