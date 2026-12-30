@@ -1,13 +1,14 @@
 name: patch-anytls
 
 # 一次性补丁：订阅支持 anytls（JSON / Clash / 链接三条入口）+ sing-box 的 naive 出站 tls 改白名单
-# （修 insecure / alpn / utls FATAL）。跑完可以删掉这个 workflow 和 .github/patches/fix-anytls.patch。
+# （修 insecure / alpn / utls FATAL）。跑完可以删掉这个 workflow 和 .github/patches/fix-*.patch。
 on:
   push:
     branches: [main]
     paths:
       - .github/workflows/patch-anytls.yml
       - .github/patches/fix-anytls.patch
+      - .github/patches/fix-changelog.patch
   workflow_dispatch:
 
 permissions:
@@ -24,8 +25,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: 应用补丁
-        run: git apply -p1 --verbose .github/patches/fix-anytls.patch
+      - name: 打补丁
+        run: |
+          # fix-anytls.patch 末尾的 CHANGELOG 块行数写错了，先截掉，用 fix-changelog.patch 单独改
+          sed '/^--- a\/CHANGELOG.md$/,$d' .github/patches/fix-anytls.patch > /tmp/fix-anytls.patch
+          git apply -p1 --verbose /tmp/fix-anytls.patch
+          git apply -p1 --verbose .github/patches/fix-changelog.patch
       - name: 看看改了什么
         run: git --no-pager diff --stat
       - uses: actions/setup-go@v5
