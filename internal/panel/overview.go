@@ -35,9 +35,21 @@ type statDay struct {
 	Cn int64 `json:"cn"`
 }
 
+// aggDay 是「流量洞察」用的当日聚合：按终端 / 出站节点 / 访问目标分别累计。
+type aggDay struct {
+	Terms map[string]statDay `json:"terms"`
+	Nodes map[string]statDay `json:"nodes"`
+	Hosts map[string]statDay `json:"hosts"`
+}
+
+func newAggDay() *aggDay {
+	return &aggDay{Terms: map[string]statDay{}, Nodes: map[string]statDay{}, Hosts: map[string]statDay{}}
+}
+
 type statStore struct {
 	Samples []statPoint        `json:"samples"` // 最近 24 小时，1 分钟一个点
 	Days    map[string]statDay `json:"days"`    // 最近 31 天
+	Agg     map[string]*aggDay `json:"agg"`     // 日期 → 终端/节点/目标聚合
 }
 
 var (
@@ -53,12 +65,15 @@ func loadStats() *statStore {
 	if statCache != nil {
 		return statCache
 	}
-	st := &statStore{Days: map[string]statDay{}}
+	st := &statStore{Days: map[string]statDay{}, Agg: map[string]*aggDay{}}
 	if b, err := os.ReadFile(statPath()); err == nil {
 		_ = json.Unmarshal(b, st)
 	}
 	if st.Days == nil {
 		st.Days = map[string]statDay{}
+	}
+	if st.Agg == nil {
+		st.Agg = map[string]*aggDay{}
 	}
 	statCache = st
 	return st
@@ -124,24 +139,138 @@ func sampleOnce() {
 	}
 	st.Days[day] = d
 	lastStat = p
+	aggSample(st, day)
 	saveStats(st)
+}
+
+// ---------- 按终端 / 节点 / 目标的当日聚合 ----------
+
+type connSeen struct{ up, dn int64 }
+
+var (
+	aggMu   sync.Mutex
+	aggSeen = map[string]connSeen{}
+)
+
+// countDirectTraffic 读「统计直连流量」开关（前端面板里的设置）。
+func countDirectTraffic() bool {
+	s, err := store.Load()
+	if err != nil || s == nil {
+		return false
+	}
+	return s.UI.CountDirect
+}
+
+func addDay(m map[string]statDay, key string, up, dn, cn int64) {
+	if key == "" {
+		return
+	}
+	d := m[key]
+	d.Up += up
+	d.Dn += dn
+	d.Cn += cn
+	m[key] = d
+}
+
+// aggSample 把每条连接「新长出来的字节」累加到当天的终端 / 节点 / 目标表里。
+// /connections 给的是每条连接的累计值，所以要用上一次读到的字节数求差。
+func aggSample(st *statStore, day string) {
+	var out struct {
+		Connections []struct {
+			ID       string         `json:"id"`
+			Metadata map[string]any `json:"metadata"`
+			Upload   int64          `json:"upload"`
+			Download int64          `json:"download"`
+			Chains   []string       `json:"chains"`
+		} `json:"connections"`
+	}
+	if err := clashGetJSON("/connections", &out); err != nil {
+		return
+	}
+	aggMu.Lock()
+	defer aggMu.Unlock()
+	a := st.Agg[day]
+	if a == nil {
+		a = newAggDay()
+		st.Agg[day] = a
+	}
+	seen := make(map[string]connSeen, len(out.Connections))
+	direct := countDirectTraffic()
+	for _, c := range out.Connections {
+		prev, known := aggSeen[c.ID]
+		seen[c.ID] = connSeen{up: c.Upload, dn: c.Download}
+		du, dd := c.Upload-prev.up, c.Download-prev.dn
+		if !known {
+			du, dd = c.Upload, c.Download
+		}
+		if du < 0 {
+			du = 0
+		}
+		if dd < 0 {
+			dd = 0
+		}
+		if du == 0 && dd == 0 && known {
+			continue
+		}
+		node := ""
+		if len(c.Chains) > 0 {
+			node = c.Chains[len(c.Chains)-1]
+		}
+		// 直连 / 拒绝的流量默认不计入洞察（可在设置里打开「统计直连流量」）。
+		if !direct && isDirectName(node) {
+			continue
+		}
+		str := func(k string) string {
+			if v, ok := c.Metadata[k].(string); ok {
+				return v
+			}
+			return ""
+		}
+		term := firstNonEmpty(str("sourceIP"), "本机")
+		host := firstNonEmpty(str("host"), str("destinationIP"), str("destinationHost"))
+		var newConn int64
+		if !known {
+			newConn = 1
+		}
+		addDay(a.Terms, term, du, dd, newConn)
+		addDay(a.Nodes, node, du, dd, newConn)
+		addDay(a.Hosts, host, du, dd, newConn)
+	}
+	aggSeen = seen
+}
+
+func isDirectName(name string) bool {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "", "DIRECT", "直连", "REJECT", "拒绝", "BLOCK":
+		return true
+	}
+	return false
 }
 
 type totals struct {
 	Up, Dn, Cn int64
+	Terms      int // 当前有活动连接的终端数（按源 IP 去重）
 }
 
-// clashTotals 从 Clash API 的 /connections 里读累计流量与当前连接数（两个内核都实现了这个接口）。
+// clashTotals 从 Clash API 的 /connections 里读累计流量、当前连接数与活跃终端数（两个内核都实现了这个接口）。
 func clashTotals() (totals, bool) {
 	var out struct {
 		DownloadTotal int64 `json:"downloadTotal"`
 		UploadTotal   int64 `json:"uploadTotal"`
-		Connections   []any `json:"connections"`
+		Connections   []struct {
+			Metadata map[string]any `json:"metadata"`
+		} `json:"connections"`
 	}
 	if err := clashGetJSON("/connections", &out); err != nil {
 		return totals{}, false
 	}
-	return totals{Up: out.UploadTotal, Dn: out.DownloadTotal, Cn: int64(len(out.Connections))}, true
+	terms := map[string]bool{}
+	for _, c := range out.Connections {
+		if v, ok := c.Metadata["sourceIP"].(string); ok && v != "" {
+			terms[v] = true
+		}
+	}
+	return totals{Up: out.UploadTotal, Dn: out.DownloadTotal, Cn: int64(len(out.Connections)), Terms: len(terms)}, true
 }
 
 func clashGetJSON(path string, out any) error {
@@ -186,6 +315,74 @@ func readCPU() cpuTimes {
 		return cpuTimes{idle: idle, total: total}
 	}
 	return cpuTimes{}
+}
+
+// readCPUAll 读每个逻辑核的累计时间（cpu0、cpu1…），用于侧栏与概览的「CPU0-3」小卡。
+func readCPUAll() []cpuTimes {
+	f, err := os.Open("/proc/stat")
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []cpuTimes
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "cpu") || strings.HasPrefix(line, "cpu ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		var total, idle uint64
+		for i, v := range fields[1:] {
+			n, _ := strconv.ParseUint(v, 10, 64)
+			total += n
+			if i == 3 || i == 4 {
+				idle += n
+			}
+		}
+		out = append(out, cpuTimes{idle: idle, total: total})
+	}
+	return out
+}
+
+var (
+	pcMu     sync.Mutex
+	pcPrev   []cpuTimes
+	pcPrevAt time.Time
+	pcPct    []float64
+)
+
+// perCorePct 返回每个逻辑核最近一次采样算出的使用率（两次读取之间求差）。
+func perCorePct() []float64 {
+	pcMu.Lock()
+	defer pcMu.Unlock()
+	cur := readCPUAll()
+	now := time.Now()
+	if len(cur) == len(pcPrev) && now.Sub(pcPrevAt) > 400*time.Millisecond {
+		pct := make([]float64, len(cur))
+		for i := range cur {
+			dt := float64(cur[i].total - pcPrev[i].total)
+			di := float64(cur[i].idle - pcPrev[i].idle)
+			if dt > 0 {
+				pct[i] = (dt - di) / dt * 100
+				if pct[i] < 0 {
+					pct[i] = 0
+				}
+			} else if i < len(pcPct) {
+				pct[i] = pcPct[i]
+			}
+		}
+		pcPct = pct
+	} else if len(pcPct) != len(cur) {
+		pcPct = make([]float64, len(cur))
+	}
+	pcPrev, pcPrevAt = cur, now
+	out := make([]float64, len(pcPct))
+	copy(out, pcPct)
+	return out
 }
 
 func memInfo() (total, avail uint64) {
@@ -317,20 +514,50 @@ func (sv *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	rates := sv.rateSnapshot()
 	total, avail := memInfo()
+	pct := cpuPercent()
+	// 当日按小时的进出流量（用最近 24 小时的采样点差值算，只保留今天的）
+	hours := make([]map[string]any, 24)
+	for i := range hours {
+		hours[i] = map[string]any{"h": i, "up": int64(0), "dn": int64(0)}
+	}
+	todayKey := time.Now().Format("2006-01-02")
+	for i := 1; i < len(samples); i++ {
+		a, b := samples[i-1], samples[i]
+		if b.Up < a.Up || b.Dn < a.Dn {
+			continue
+		}
+		at := time.Unix(b.T, 0)
+		if at.Format("2006-01-02") != todayKey {
+			continue
+		}
+		h := at.Hour()
+		hours[h]["up"] = hours[h]["up"].(int64) + (b.Up - a.Up)
+		hours[h]["dn"] = hours[h]["dn"].(int64) + (b.Dn - a.Dn)
+	}
+	// 当日按终端 / 节点 / 目标的聚合表
+	agg := newAggDay()
+	statMu.Lock()
+	if v := loadStats().Agg[todayKey]; v != nil {
+		agg = v
+	}
+	statMu.Unlock()
 	resp := map[string]any{
 		"running": running,
 		"core":    kind,
-		"cpu":     map[string]any{"pct": cpuPercent(), "cores": runtimeCores()},
+		"cpu":     map[string]any{"pct": pct, "cores": runtimeCores(), "per": perCorePct()},
 		"mem": map[string]any{
 			"total": total, "free": avail, "used": total - avail,
-			"core": coreRSS(kind),
+			"core": coreRSS(kind), "pct": pct,
 		},
 		"uptime":  uptimeSec(),
-		"conn":    map[string]any{"now": tot.Cn, "total": tot.Cn},
+		"conn":    map[string]any{"now": tot.Cn, "total": tot.Cn, "terms": tot.Terms},
 		"traffic": map[string]any{"up": tot.Up, "dn": tot.Dn, "rate_up": rates.Up, "rate_dn": rates.Dn},
 		"days":    dayList,
+		"daymap":  days,
 		"series":  series,
-		"today":   days[time.Now().Format("2006-01-02")],
+		"hours":   hours,
+		"agg":     agg,
+		"today":   days[todayKey],
 		"nodes":   len(s.Nodes),
 	}
 	writeJSON(w, 200, resp)

@@ -439,22 +439,26 @@ type Ident struct {
 // UIV2 是新版面板「前端面板 / 后端设置」两页的全部可持久化配置。
 type UIV2 struct {
 	// 前端面板
-	Lang       string     `json:"lang"`
-	Theme      string     `json:"theme"`
-	Radius     int        `json:"radius"`
-	BgURL      string     `json:"bg_url"`
-	IPAPI      string     `json:"ip_api"`
-	PCCols     string     `json:"pc_cols"`
-	MobileCols string     `json:"mobile_cols"`
-	RailItems  string     `json:"rail_items"`
-	HideDead   bool       `json:"hide_dead"`
-	DelayTh    [3]int     `json:"delay_th"`
-	BWTh       [3]int     `json:"bw_th"`
-	LoadTh     [2]int     `json:"load_th"`
-	ScoreTh    [2]int     `json:"score_th"`
-	IPv6Test   bool       `json:"ipv6_test"`
-	Sites      []TestSite `json:"sites"`
-	Strategy   StrategyUI `json:"strategy"`
+	Lang        string     `json:"lang"`
+	Theme       string     `json:"theme"`
+	Radius      int        `json:"radius"`
+	BgURL       string     `json:"bg_url"`
+	IPAPI       string     `json:"ip_api"`
+	PCCols      string     `json:"pc_cols"`
+	MobileCols  string     `json:"mobile_cols"`
+	RailItems   string     `json:"rail_items"`
+	RailOpen    bool       `json:"rail_open"` // 侧栏展开（false 时只留图标栏）
+	HideDead    bool       `json:"hide_dead"`
+	AutoProbe   bool       `json:"auto_probe"`   // 打开概览自动测速
+	ProbeInt    int        `json:"probe_int"`    // 自动测速间隔（秒）
+	CountDirect bool       `json:"count_direct"` // 流量洞察统计直连流量
+	DelayTh     [3]int     `json:"delay_th"`
+	BWTh        [3]int     `json:"bw_th"`
+	LoadTh      [2]int     `json:"load_th"`
+	ScoreTh     [2]int     `json:"score_th"`
+	IPv6Test    bool       `json:"ipv6_test"`
+	Sites       []TestSite `json:"sites"`
+	Strategy    StrategyUI `json:"strategy"`
 	// 后端设置
 	AutoStart    bool     `json:"auto_start"`
 	AutoRestart  AutoPlan `json:"auto_restart"`
@@ -514,6 +518,9 @@ func DefaultUI() UIV2 {
 		PCCols:     "1",
 		MobileCols: "1",
 		RailItems:  "hw+net",
+		RailOpen:   true,
+		AutoProbe:  true,
+		ProbeInt:   300,
 		DelayTh:    [3]int{500, 1000, 5000},
 		BWTh:       [3]int{5, 20, 100},
 		LoadTh:     [2]int{50, 90},
@@ -567,6 +574,9 @@ func (u *UIV2) Normalize() {
 	}
 	if u.RailItems == "" {
 		u.RailItems = d.RailItems
+	}
+	if u.ProbeInt < 30 || u.ProbeInt > 3600 {
+		u.ProbeInt = d.ProbeInt
 	}
 	if u.IPAPI == "" {
 		u.IPAPI = d.IPAPI
