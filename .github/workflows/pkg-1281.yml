@@ -1,0 +1,175 @@
+name: pkg-1281
+
+# 临时工作流：v0.1.1281 的 tag 由「创建 Release」页面生成，openwrt-package 的标签触发没生效，
+# Release 只有二进制、缺 ipk/apk/离线 zip。这里把 6 组包补齐并挂到 v0.1.1281。跑完即删。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/pkg-1281.yml"
+
+permissions:
+  contents: write
+
+env:
+  VERSION: "0.1.1281"
+  REL_TAG: "v0.1.1281"
+
+jobs:
+  bins:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+      - run: |
+          mkdir -p dist
+          go build -trimpath \
+            -ldflags "-s -w -X github.com/qgao9957/opensingbox/internal/panel.Version=${VERSION}" \
+            -o "dist/opensingbox-linux-${{ matrix.arch }}" ./cmd/opensingbox
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: dist/opensingbox-linux-${{ matrix.arch }}
+
+  package:
+    needs: bins
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sdk: "23.05.5", target: "x86",   subtarget: "64",    arch: "amd64", pkgarch: "x86_64",           fmt: "ipk" }
+          - { sdk: "23.05.5", target: "armsr", subtarget: "armv8", arch: "arm64", pkgarch: "aarch64_generic",  fmt: "ipk" }
+          - { sdk: "24.10.5", target: "x86",   subtarget: "64",    arch: "amd64", pkgarch: "x86_64",           fmt: "ipk" }
+          - { sdk: "24.10.5", target: "armsr", subtarget: "armv8", arch: "arm64", pkgarch: "aarch64_generic",  fmt: "ipk" }
+          - { sdk: "25.12.7", target: "x86",   subtarget: "64",    arch: "amd64", pkgarch: "x86_64",           fmt: "apk" }
+          - { sdk: "25.12.7", target: "armsr", subtarget: "armv8", arch: "arm64", pkgarch: "aarch64_generic",  fmt: "apk" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: dist
+
+      - name: 装 zstd
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq zstd && break
+            echo "apt 失败，第 $i 次重试" && sleep 5
+          done
+          command -v zstd
+
+      - name: 下载 OpenWrt ${{ matrix.sdk }} SDK
+        run: |
+          set -e
+          REL="${{ matrix.sdk }}/targets/${{ matrix.target }}/${{ matrix.subtarget }}"
+          BASE=""
+          for host in https://mirror.sjtu.edu.cn/openwrt/releases https://downloads.openwrt.org/releases; do
+            if curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 --max-time 60 -o /tmp/list.html "$host/$REL/"; then
+              BASE="$host/$REL/"; echo "使用源：$BASE"; break
+            fi
+            echo "该源不可用：$host"
+          done
+          test -n "$BASE" || { echo "::error::无可用下载源"; exit 1; }
+          FILE=$(grep -o 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.\(xz\|zst\)' /tmp/list.html | head -1 || true)
+          test -n "$FILE" || { echo "::error::目录页里没有 SDK"; exit 1; }
+          echo "SDK: $FILE"
+          EXPECT=$(curl -fsIL --retry 3 --max-time 60 "$BASE$FILE" | awk 'tolower($1)=="content-length:"{v=$2} END{gsub(/\r/,"",v); print v}')
+          echo "远端大小：${EXPECT:-未知}"
+          rm -f /tmp/sdk.tar; GOT=0
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            curl -fL -C - --retry 2 --retry-all-errors --retry-delay 2 \
+                 --connect-timeout 20 --max-time 600 --speed-limit 20480 --speed-time 60 \
+                 -o /tmp/sdk.tar "$BASE$FILE" || true
+            NEW=$(stat -c %s /tmp/sdk.tar 2>/dev/null || echo 0)
+            echo "第 $i 轮：$NEW / ${EXPECT:-未知}"
+            if [ -n "$EXPECT" ] && [ "$NEW" -ge "$EXPECT" ]; then break; fi
+            if [ -z "$EXPECT" ] && [ "$NEW" -eq "$GOT" ] && [ "$NEW" -gt 209715200 ]; then break; fi
+            GOT=$NEW; sleep 2
+          done
+          SIZE=$(stat -c %s /tmp/sdk.tar 2>/dev/null || echo 0)
+          test "$SIZE" -gt 52428800 || { echo "::error::SDK 只下到 $SIZE 字节"; exit 1; }
+          [ -z "$EXPECT" ] || test "$SIZE" -ge "$EXPECT"
+          mkdir -p /tmp/sdk
+          case "$FILE" in
+            *.tar.zst) tar --zstd -xf /tmp/sdk.tar -C /tmp/sdk ;;
+            *.tar.xz)  tar -xJf /tmp/sdk.tar -C /tmp/sdk ;;
+          esac
+          SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
+          echo "SDK_DIR=$SDK" >> "$GITHUB_ENV"
+
+      - name: 编译
+        run: |
+          mkdir -p "$SDK_DIR/staging_dir/host"
+          touch "$SDK_DIR/staging_dir/host/.prereq-build"
+          cp -r openwrt "$SDK_DIR/package/opensingbox"
+          cd "$SDK_DIR"
+          make defconfig >/dev/null 2>&1 || true
+          make package/opensingbox/compile V=s \
+            PKG_VERSION="${VERSION#v}" \
+            OPENSINGBOX_BIN="$GITHUB_WORKSPACE/dist/opensingbox-linux-${{ matrix.arch }}"
+
+      - name: 收集产物 + 依赖 zip
+        run: |
+          set -e
+          mkdir -p out
+          for f in $(find "$SDK_DIR/bin/packages" -name 'opensingbox*.ipk' -o -name 'opensingbox*.apk'); do
+            base=$(basename "$f")
+            pkgarch=$(basename "$(dirname "$(dirname "$f")")")
+            case "$base" in
+              *.ipk) cp "$f" "out/opensingbox_${VERSION#v}-1_${pkgarch}_openwrt-${{ matrix.sdk }}.ipk" ;;
+              *.apk) cp "$f" "out/opensingbox-${VERSION#v}-r1-${pkgarch}-openwrt-${{ matrix.sdk }}.apk" ;;
+            esac
+          done
+          test -n "$(ls -A out)" || { echo "没有产出任何包"; exit 1; }
+          sha256sum out/* > out/SHA256SUMS
+          PY=$(command -v python3)
+          export PATH="$SDK_DIR/staging_dir/host/bin:$PATH"
+          PKG=$(ls out/opensingbox*.${{ matrix.fmt }} | head -1)
+          "$PY" scripts/mkdeps.py --fmt ${{ matrix.fmt }} --release ${{ matrix.sdk }} \
+            --target ${{ matrix.target }} --subtarget ${{ matrix.subtarget }} \
+            --arch ${{ matrix.pkgarch }} --pkg "$PKG" --out out
+          for z in out/opensingbox-deps-*.zip; do
+            mv "$z" "out/opensingbox-deps-openwrt-${{ matrix.sdk }}-${{ matrix.fmt }}-${{ matrix.pkgarch }}.zip"
+          done
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.sdk }}-${{ matrix.fmt }}-${{ matrix.target }}-${{ matrix.subtarget }}
+          path: out/*
+
+  attach:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - run: |
+          mkdir -p rel
+          find artifacts -name 'opensingbox-deps-*.zip' -exec cp {} rel/ \;
+          find artifacts -name 'opensingbox_*.ipk' -exec cp {} rel/ \;
+          find artifacts -name 'opensingbox-*.apk' -exec cp {} rel/ \;
+          ls -l rel
+          test -n "$(ls -A rel)" || { echo "没有可上传的包"; exit 1; }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.REL_TAG }}
+          files: rel/*
+          fail_on_unmatched_files: true
+          overwrite_files: true
