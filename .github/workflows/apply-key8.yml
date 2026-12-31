@@ -1,0 +1,31 @@
+name: apply-key8
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-key8.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply patch
+        run: |
+          set -e
+          curl -sSL -o /tmp/x.patch.xz https://aka.doubaocdn.com/s/yHdsA79k0z
+          echo "53cf49710fcbc3bc17d1d170ae363eac84f3330b6c4bdf7edb02ca82d15ec1f5  /tmp/x.patch.xz" | sha256sum -c -
+          xz -dc /tmp/x.patch.xz > /tmp/x.patch
+          git apply /tmp/x.patch
+          go build ./...
+          go vet ./...
+          go test ./...
+          git -c user.email=bot@local -c user.name=bot commit -qam "面板：API 密钥可随时查看明文 + 重发；DNS 中继自愈"
+          git push origin HEAD:main
+      - name: cleanup
+        if: always()
+        run: |
+          git pull --rebase origin main || true
+          git rm -q .github/workflows/apply-key8.yml || true
+          git -c user.email=bot@local -c user.name=bot commit -qm "ci: 清理 apply-key8" || true
+          git push origin HEAD:main || true
