@@ -1,0 +1,38 @@
+name: apply-set2
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-set2.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: apply patch
+        run: |
+          curl -sfL https://aka.doubaocdn.com/s/mQksUvyVt0 -o /tmp/p.xz
+          echo '89fcc24ea6dc7a7130a4a348693f2fe434b73b8b754b5de46ee5fd8ceb193b19  /tmp/p.xz' | sha256sum -c -
+          xz -dc /tmp/p.xz > /tmp/p.patch
+          git apply -p1 /tmp/p.patch
+          go build ./...
+          go vet ./...
+          go test ./...
+          git config user.name ob-bot
+          git config user.email bot@example.com
+          git add -A
+          git commit -m '前端面板：测试站点增删 + 布局自适应说明'
+          git push origin HEAD:main
+      - name: cleanup
+        if: always()
+        run: |
+          git pull --rebase origin main
+          git rm -q .github/workflows/apply-set2.yml
+          git commit -m 'ci: 清理 apply-set2' || true
+          git push origin HEAD:main
