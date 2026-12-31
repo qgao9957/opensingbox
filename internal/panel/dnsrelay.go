@@ -45,6 +45,7 @@ var (
 	relayTCP    net.Listener
 	relayTarget string
 	relayOn     bool
+	relaySelf   bool // 由面板自己应答（sing-box 内核）
 	relayErr    string
 	relayGen    int // 中继代次：老一轮 goroutine 退出时不误判新一轮
 )
@@ -112,15 +113,14 @@ func startRelayLocked() {
 		relayErr = ""
 		return
 	}
-	// sing-box 不提供「拿一个端口当 DNS 服务」的能力（DNS 只服务经 tun/重定向进来的查询），
-	// 面板要是把 7853 抢过去，转发目标上没人听，局域网解析会直接黑洞 —— 所以直接不接管。
-	if store.NormalizeCore(s.Core) == store.CoreSingBox {
-		relayOn = false
-		relayErr = "当前内核是 sing-box：它只在 tun/重定向链路里处理 DNS，没有独立监听端口可用，解析流水不可用（不影响上网）"
-		return
-	}
+	// sing-box 没有「拿一个端口当 DNS 服务」的能力，所以这种内核下面板自己把查询答掉，
+	// 不再转发给内核的 127.0.0.1:<端口+100>（那儿没人听，会直接黑洞）。
+	selfServe := panelServing(s)
 	port := d.Port
 	target := "127.0.0.1:" + strconv.Itoa(d.CorePort())
+	if selfServe {
+		target = ""
+	}
 	udp, err := listenUDP(port)
 	if err != nil {
 		// 自愈第一步：端口可能被内核自己占着（上次面板退出时把公网端口交还过内核），
@@ -136,7 +136,7 @@ func startRelayLocked() {
 		return
 	}
 	tcp, terr := net.Listen("tcp", ":"+strconv.Itoa(port))
-	relayUDP, relayTCP, relayTarget = udp, tcp, target
+	relayUDP, relayTCP, relayTarget, relaySelf = udp, tcp, target, selfServe
 	relayOn = true
 	relayErr = ""
 	relayGen++
@@ -322,7 +322,7 @@ func closeRelayLocked() {
 func RelayStatus() map[string]any {
 	relayMu.Lock()
 	defer relayMu.Unlock()
-	return map[string]any{"on": relayOn, "error": relayErr, "target": relayTarget}
+	return map[string]any{"on": relayOn, "error": relayErr, "target": relayTarget, "self": relaySelf}
 }
 
 func relayUDPLoop(conn *net.UDPConn, target string, gen int) {
@@ -402,6 +402,9 @@ func readFull(c net.Conn, b []byte) (int, error) {
 
 // dnsForward 把一条查询原样转给内核的 DNS。
 func dnsForward(pkt []byte, target string) ([]byte, error) {
+	if target == "" {
+		return panelResolve(pkt)
+	}
 	conn, err := net.DialTimeout("udp", target, 4*time.Second)
 	if err != nil {
 		return nil, err
@@ -450,9 +453,8 @@ func recordDNSQuery(q, resp []byte, err error, client string, start time.Time) {
 				}
 			}
 		case 3:
-			item.Result = "NXDOMAIN"
-			item.Blocked = true
-			item.Hit = "名单拦截"
+			// 只是「没这条记录」，别误判成拦截
+			item.Result = "不存在"
 		case 5:
 			item.Result = "拒绝"
 			item.Blocked = true

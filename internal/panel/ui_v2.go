@@ -1271,12 +1271,12 @@ function dnsPage(){
  var d=dnsD(),dirs=d.dir_ups||[],proxies=d.proxy_ups||[],rules=d.rules||[],rws=d.rewrites||[],flts=d.filters||[],allow=d.allow||[];
  var core=(S.dns&&S.dns.core)||'',h='';
  if(core==='sing-box'){
-  h+='<div class="card" style="margin-bottom:12px"><h3>当前内核 sing-box<span class="r"><span class="badge y">部分能力受限</span></span></h3>'
-   +'<div class="mini">上游、指定域名、过滤名单、FakeIP、<b>域名 → 固定 IP 重写</b>都生效（重写用 sing-box 的 predefined 应答，实测可直接返回指定地址）。'
-   +'受限的是：<b>域名 → 域名的改写</b>（sing-box 没有 CNAME 改写动作）、<b>通配 *.x → 固定 IP</b>（应答名写死对不上子域名）、以及面板侧的<b>解析流水采集</b>（sing-box 只处理经过 tun/重定向的 DNS，没有独立监听端口）。</div></div>';
+  h+='<div class="card" style="margin-bottom:12px"><h3>当前内核 sing-box<span class="r"><span class="badge g">面板应答</span></span></h3>'
+   +'<div class="mini">sing-box 没有独立 DNS 监听端口，所以 7853 由<b>面板自己应答</b>：上游（直连/代理）、指定域名、过滤名单、<b>域名 → 固定 IP</b>、<b>域名 → 域名改写</b>、<b>通配 *.x</b> 全部按设置生效，解析流水也照常记录。'
+   +'代价只有一条：这条链路上 <b>FakeIP 不参与</b>（假地址还原在内核里做），局域网拿到的是真实 IP，分流仍按域名与规则走。</div></div>';
  }
  h+='<div class="card" style="margin-bottom:12px"><h3>DNS 劫持<span class="r"><button class="pri sm" data-act="dnsapply">保存并生效</button></span></h3>'
-  +'<div class="flex"><span class="sect" style="margin:0;min-width:96px">DNS 端口</span><input id="dnsPort" type="number" value="'+esc(d.port||7853)+'" style="width:110px"><span class="mini">'+(core==='sing-box'?'仅 mihomo 用：sing-box 不监听独立 DNS 端口':'内核自己监听，默认 7853')+'</span></div>'
+  +'<div class="flex"><span class="sect" style="margin:0;min-width:96px">DNS 端口</span><input id="dnsPort" type="number" value="'+esc(d.port||7853)+'" style="width:110px"><span class="mini">'+(core==='sing-box'?'面板自己在这个端口应答（sing-box 无独立 DNS 端口）':'内核自己监听，默认 7853')+'</span></div>'
   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:96px">防火墙劫持</span>'
   +'<select id="dnsHijack" style="min-width:150px"><option value="1"'+(d.hijack?' selected':'')+'>启用（拦 53 端口）</option><option value="0"'+(d.hijack?'':' selected')+'>禁用</option></select>'
   +'<span class="mini">启用后，局域网设备把 DNS 指向路由器就走这里</span></div>'
@@ -1321,9 +1321,9 @@ function dnsPage(){
   +'<div class="mini">把某个域名的查询改写成另一个域名或固定 IP，适合内网服务、镜像加速这类场景。</div>';
  if(!rws.length){h+='<div class="empty" style="margin-top:10px">还没有重写规则</div>'}
  rws.forEach(function(w,i){
-  var unsup=(core==='sing-box'&&(w.mode!=='ip'||String(w.from||'').indexOf('*.')===0));
+  var unsup=false; // sing-box 下由面板应答，CNAME 改写与通配都支持
   h+='<div class="row"><div><div class="name mono">'+esc(w.from)+' <span class="badge">→</span> '+esc(w.to)+'</div>'
-   +'<div class="sub">'+(w.mode==='ip'?'固定 IP':'改写成域名')+(unsup?' · <span style="color:var(--warn)">sing-box 下不生效（'+(w.mode==='ip'?'通配不支持':'不支持 CNAME 改写')+'）</span>':'')+'</div></div>'
+   +'<div class="sub">'+(w.mode==='ip'?'固定 IP':'改写成域名')+(unsup?' · <span style="color:var(--warn)">sing-box 下不生效</span>':'')+(core==='sing-box'?' · <span style="color:var(--ok)">面板应答生效</span>':'')+'</div></div>'
    +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="dnsrwedit" data-i="'+i+'">✎</button>'
    +'<button class="sm" data-act="dnsrwdel" data-i="'+i+'">🗑</button></div></div>';
  });
@@ -1362,9 +1362,9 @@ function dnsPage(){
  if(!S.dnsqAt||Date.now()-S.dnsqAt>3000)dnsqLoad(!S.dnsq);
  var rl=dq.relay||{},fq=S.dnsqQ||'';
  h+='<div class="card"><h3>域名解析查询<span class="r"><span class="badge'+(rl.on?' g':' y')+'">'+(rl.on?'采集中':'未采集')+'</span>'
-  +((core!=='sing-box'&&!rl.on&&(d.hijack||d.listen53))?'<button class="sm" data-act="dnsqrecover">开启解析采集</button>':'')
+  +((!rl.on&&(d.hijack||d.listen53))?'<button class="sm" data-act="dnsqrecover">开启解析采集</button>':'')
   +'<button class="sm" data-act="dnsqrefresh">刷新</button></span></h3>'
-  +'<div class="mini">面板接管 DNS 端口后转发给内核，顺手记一条流水：只留最近 '+esc(dq.window||'3 分钟')+'、最多 '+esc(dq.cap||2000)+' 条，全在内存里，不写日志文件。面板起不来或端口被占时会自动回落成内核直听，不会让局域网 DNS 断。</div>'
+  +'<div class="mini">面板接管 DNS 端口，'+(core==='sing-box'?'按上面的设置自己把查询答掉':'转发给内核')+'，顺手记一条流水：只留最近 '+esc(dq.window||'3 分钟')+'、最多 '+esc(dq.cap||2000)+' 条，全在内存里，不写日志文件。面板起不来或端口被占时会自动回落成内核直听，不会让局域网 DNS 断。</div>'
   +(rl.error?'<div class="mini" style="color:var(--warn)">中继提示：'+esc(rl.error)+'</div>':'')
   +'<div class="flex" style="margin-top:10px"><input id="dnsQ" type="text" placeholder="搜索域名 / IP / 终端" value="'+esc(fq)+'" style="flex:1;min-width:150px" onkeydown="if(event.key===\'Enter\')dnsqSearch()">'
   +'<select id="dnsQf" style="min-width:110px">'
@@ -1380,7 +1380,7 @@ function dnsPage(){
    +'<td class="mini mhide">'+(q.hit?'<span class="badge">'+esc(q.hit)+'</span>':'—')+'</td>'
    +'<td class="r mini mhide">'+esc(q.ms||0)+' ms</td></tr>';
  });
- if(!(dq.items||[]).length)h+='<tr><td colspan="7" class="empty">'+(rl.on?'最近 '+esc(dq.window||'3 分钟')+'还没有解析记录':(core==='sing-box'?'sing-box 内核不产生面板侧解析流水，想看逐条解析请切回 mihomo 内核':'采集未开启：勾上「DNS 劫持」并保存一次即可开始'))+'</td></tr>';
+ if(!(dq.items||[]).length)h+='<tr><td colspan="7" class="empty">'+(rl.on?'最近 '+esc(dq.window||'3 分钟')+'还没有解析记录':'采集未开启：勾上「DNS 劫持」并保存一次即可开始')+'</td></tr>';
  h+='</tbody></table></div>'
   +'<div class="flex" style="margin-top:10px;align-items:center"><span class="mini">共 '+esc(dq.total||0)+' 条</span><span style="flex:1"></span>'
   +'<button class="sm" data-act="dnsqpage" data-p="'+Math.max(1,(dq.page||1)-1)+'">上一页</button>'
