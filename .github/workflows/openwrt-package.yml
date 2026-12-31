@@ -89,14 +89,55 @@ jobs:
           path: dist
 
       - name: 装 zstd（25.12 SDK 是 tar.zst）
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq zstd && break
+            echo "apt 失败，第 $i 次重试" && sleep 5
+          done
+          command -v zstd
 
       - name: 下载 OpenWrt ${{ matrix.sdk }} SDK
         run: |
-          BASE="https://downloads.openwrt.org/releases/${{ matrix.sdk }}/targets/${{ matrix.target }}/${{ matrix.subtarget }}/"
-          FILE=$(curl -fsSL "$BASE" | grep -o 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.\(xz\|zst\)' | head -1)
+          set -e
+          # 该站对大文件常中途掐断（curl: (18) transfer closed），单次下载经常挂；
+          # 目录页先落盘再匹配，避免 curl|grep|head 在 pipefail 下被 SIGPIPE 判失败。
+          REL="${{ matrix.sdk }}/targets/${{ matrix.target }}/${{ matrix.subtarget }}"
+          BASE=""
+          for host in https://downloads.openwrt.org https://mirror.sjtu.edu.cn/openwrt; do
+            echo "== 取目录页：$host"
+            if curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 \
+                 -o /tmp/list.html "$host/releases/$REL/"; then
+              BASE="$host/releases/$REL/"
+              echo "使用源：$BASE"
+              break
+            fi
+            echo "该源不可用，换下一个"
+          done
+          test -n "$BASE" || { echo "::error::所有下载源都取不到目录页"; exit 1; }
+
+          FILE=$(grep -o 'openwrt-sdk-[^"]*Linux-x86_64\.tar\.\(xz\|zst\)' /tmp/list.html | head -1 || true)
           echo "SDK: $FILE"
-          curl -fsSL -o /tmp/sdk.tar "$BASE$FILE"
+          test -n "$FILE" || { echo "::error::目录页里没有 SDK 文件"; sed -n '1,40p' /tmp/list.html; exit 1; }
+
+          EXPECT=$(curl -fsIL --retry 5 --retry-all-errors --retry-delay 3 "$BASE$FILE" \
+                     | awk 'tolower($1)=="content-length:"{v=$2} END{gsub(/\r/,"",v); print v}')
+          echo "远端大小：${EXPECT:-未知}"
+          rm -f /tmp/sdk.tar
+          # 按「续传 + 多轮」拿：每轮 -C - 从已下载位置接着要，直到体积对上远端
+          for i in 1 2 3 4 5 6 7 8; do
+            curl -fL -C - --retry 3 --retry-all-errors --retry-delay 3 \
+                 --connect-timeout 30 -o /tmp/sdk.tar "$BASE$FILE" || true
+            GOT=$(stat -c %s /tmp/sdk.tar 2>/dev/null || echo 0)
+            echo "第 $i 轮：$GOT / ${EXPECT:-未知} 字节"
+            if [ -n "$EXPECT" ] && [ "$GOT" -ge "$EXPECT" ]; then break; fi
+            sleep 3
+          done
+          SIZE=$(stat -c %s /tmp/sdk.tar 2>/dev/null || echo 0)
+          test "$SIZE" -gt 52428800 || { echo "::error::SDK 只下到 $SIZE 字节"; exit 1; }
+          if [ -n "$EXPECT" ]; then
+            test "$SIZE" -ge "$EXPECT" || { echo "::error::SDK 不完整：$SIZE / $EXPECT 字节"; exit 1; }
+          fi
+
           mkdir -p /tmp/sdk
           case "$FILE" in
             *.tar.zst) tar --zstd -xf /tmp/sdk.tar -C /tmp/sdk ;;
@@ -104,6 +145,7 @@ jobs:
           esac
           SDK=$(ls -d /tmp/sdk/openwrt-sdk-*)
           echo "SDK_DIR=$SDK" >> "$GITHUB_ENV"
+          du -sh "$SDK" && df -h / | tail -1
 
       - name: 放进包定义并编译
         run: |
