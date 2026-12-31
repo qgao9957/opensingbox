@@ -1,0 +1,39 @@
+name: apply-opwrt16
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-opwrt16.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: 应用补丁并推送
+        run: |
+          set -e
+          curl -fsSL -o /tmp/x.patch.xz "https://aka.doubaocdn.com/s/872UfI0rh2"
+          echo "656d0e57cea86534938b923f9649b9ad4b4abf5843c0064e48e7be83d549ee84  /tmp/x.patch.xz" | sha256sum -c -
+          xz -dc /tmp/x.patch.xz > /tmp/x.patch
+          git apply --verbose /tmp/x.patch
+          python3 -c "import yaml;yaml.safe_load(open('.github/workflows/openwrt-package.yml'));print('yaml ok')"
+          git config user.email "ci@opensingbox.local"
+          git config user.name "opensingbox ci"
+          git add -A
+          git commit -qm "ci(openwrt): SDK 下载改为续传多轮重试并加备用镜像，失败时打印体积明细"
+          git push origin HEAD:main
+
+      - name: 自清理
+        if: always()
+        run: |
+          git pull --rebase origin main || true
+          git rm -q .github/workflows/apply-opwrt16.yml || true
+          git commit -qm "ci: 清理 apply-opwrt16" || true
+          git push origin HEAD:main || true
