@@ -2,6 +2,18 @@
 
 ## 未发布
 
+- **订阅管理：节点命名规则**（PC / 手机自适应）：
+  - 新增 `store.SubRule`（`sub_rule`）：`on` / `prefix` / `sep` / `renames[]` / `regions[]` / `order[]`，
+    随设置一起落盘，老设置文件没有这一段时行为不变（仍然「订阅名-节点名」）。
+  - 合并管线改成 `sub.MergeWith(groups, rule)`：先按 `renames` 做字符串替换，再按 `regions` 把
+    「香港 / Hong Kong / 专线」这类词折成 `HK / JP / US` 短标签（相邻重复标签自动折叠，
+    「美国 洛杉矶 04」→「US 04」），最后按 `prefix` + `sep` 加订阅名前缀。
+  - 订阅顺序 `order`（存订阅 id）决定节点进池子的先后：`mergeSubs` 按它依次拉取，
+    面板列表用 ▲▼ 或桌面拖拽调整，`POST /api/subs {"action":"reorder","ids":[...]}` 落库。
+  - 新增 `POST /api/subs {"action":"rule","rule":{...}}`（保存规则并立刻重新合并+下发）、
+    `GET /api/subs/regions`（默认地区词表，面板「填充常用地区」用），`GET /api/subs` 多返回 `rule`。
+  - CLI `opensingbox sub merge` 同样走命名规则。
+
 - **连接页：改分流就地弹窗 + 按终端展开**：
   - 每条连接行右侧加「改分流」按钮，点开就地弹窗：先列 13 类分流（带当前出口），选一类再选出口
     （直连 / 所有-自动 / 拒绝 / 指定节点），改完立刻生效，弹窗内可返回上一步，不用跳设置页。

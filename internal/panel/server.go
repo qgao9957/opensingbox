@@ -88,6 +88,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/password", sv.auth(sv.handlePassword))
 	mux.HandleFunc("/api/sub", sv.auth(sv.handleSub))
 	mux.HandleFunc("/api/subs", sv.auth(sv.handleSubs))
+	mux.HandleFunc("/api/subs/regions", sv.auth(sv.handleSubRegions))
 	mux.HandleFunc("/sub/", sv.handleSubFeed)
 	mux.HandleFunc("/api/nodes", sv.auth(sv.handleNodes))
 	mux.HandleFunc("/api/nodes/select", sv.auth(sv.handleSelect))
@@ -683,11 +684,14 @@ func (sv *Server) mergeSubs(s *store.Settings, noRestart bool) (map[string]any, 
 	if len(s.EnabledSubs()) == 0 {
 		return nil, fmt.Errorf("没有启用的订阅源，先在「订阅源」里加一条")
 	}
+	rule := s.SubRule
+	rule.Normalize()
 	groups := make([]sub.NamedNodes, 0, len(s.Subs))
 	details := make([]map[string]any, 0, len(s.Subs))
 	errs := make([]string, 0)
 	now := time.Now().Format("2006-01-02 15:04:05")
-	for i := range s.Subs {
+	// 按规则里的订阅顺序拉取，节点进池子的先后就跟着这个顺序走
+	for _, i := range subOrderIndex(s.Subs, rule.Order) {
 		src := &s.Subs[i]
 		if src.Disabled || strings.TrimSpace(src.URL) == "" {
 			continue
@@ -724,7 +728,7 @@ func (sv *Server) mergeSubs(s *store.Settings, noRestart bool) (map[string]any, 
 	if len(groups) == 0 {
 		return nil, fmt.Errorf("所有订阅源都没拉到节点：%s", strings.Join(errs, "；"))
 	}
-	merged := sub.Merge(groups)
+	merged := sub.MergeWith(groups, rule)
 	s.Nodes = merged
 	s.SubUpdated = now
 	// 合并后标签带源名前缀，原来的选择多半已经不存在，回到自动优选
@@ -746,6 +750,47 @@ func (sv *Server) mergeSubs(s *store.Settings, noRestart bool) (map[string]any, 
 		}
 	}
 	return resp, nil
+}
+
+// subOrderIndex 按规则里的订阅顺序给出下标；没写进 order 的按原顺序接在后面。
+func subOrderIndex(subs []store.SubSource, order []string) []int {
+	idx := make([]int, 0, len(subs))
+	rank := make(map[string]int, len(order))
+	for i, id := range order {
+		rank[id] = i
+	}
+	pick := func(want bool) {
+		for i := range subs {
+			if _, ok := rank[subs[i].ID]; ok == want {
+				idx = append(idx, i)
+			}
+		}
+	}
+	// 有序的那批按 order 排
+	type pair struct {
+		i, r int
+	}
+	list := make([]pair, 0, len(order))
+	for i := range subs {
+		if r, ok := rank[subs[i].ID]; ok {
+			list = append(list, pair{i, r})
+		}
+	}
+	for a := 1; a < len(list); a++ {
+		for b := a; b > 0 && list[b].r < list[b-1].r; b-- {
+			list[b], list[b-1] = list[b-1], list[b]
+		}
+	}
+	for _, p := range list {
+		idx = append(idx, p.i)
+	}
+	pick(false)
+	return idx
+}
+
+// handleSubRegions 给面板「填充常用地区」用的默认词表。
+func (sv *Server) handleSubRegions(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"regions": store.DefaultRegions()})
 }
 
 func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
@@ -770,6 +815,7 @@ func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
 			"lan":     fmt.Sprintf("http://%s:%d", store.LanIP(), s.PanelPort),
 			"nodes":   len(s.Nodes),
 			"updated": s.SubUpdated,
+			"rule":    s.SubRule,
 		})
 		return
 	case http.MethodPost:
@@ -779,12 +825,14 @@ func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Action    string `json:"action"`
-		ID        string `json:"id"`
-		Name      string `json:"name"`
-		URL       string `json:"url"`
-		Text      string `json:"text"`
-		NoRestart bool   `json:"no_restart"`
+		Action    string         `json:"action"`
+		ID        string         `json:"id"`
+		Name      string         `json:"name"`
+		URL       string         `json:"url"`
+		Text      string         `json:"text"`
+		NoRestart bool           `json:"no_restart"`
+		Rule      *store.SubRule `json:"rule"`
+		IDs       []string       `json:"ids"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
@@ -833,6 +881,61 @@ func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "id": src.ID, "disabled": src.Disabled})
+
+	case "rule":
+		if req.Rule != nil {
+			r := *req.Rule
+			r.Normalize()
+			s.SubRule = r
+		}
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		sv.audit(r, store.AuditConfig, "修改订阅命名规则", "", true)
+		if len(s.Nodes) == 0 {
+			writeJSON(w, 200, map[string]any{"ok": true, "rule": s.SubRule, "merged": 0})
+			return
+		}
+		// 规则一变，标签就变，得重新拉一遍才有意义
+		resp, err := sv.mergeSubs(s, req.NoRestart)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": true, "rule": s.SubRule, "warn": err.Error()})
+			return
+		}
+		resp["rule"] = s.SubRule
+		writeJSON(w, 200, resp)
+
+	case "reorder":
+		ids := req.IDs
+		if len(ids) == 0 {
+			writeJSON(w, 400, map[string]any{"error": "顺序为空"})
+			return
+		}
+		// 只保留真实存在的 id，再把没提到的接在后面
+		have := map[string]bool{}
+		for _, src := range s.Subs {
+			have[src.ID] = true
+		}
+		order := make([]string, 0, len(s.Subs))
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if have[id] && !seen[id] {
+				order = append(order, id)
+				seen[id] = true
+			}
+		}
+		for _, src := range s.Subs {
+			if !seen[src.ID] {
+				order = append(order, src.ID)
+			}
+		}
+		s.SubRule.Order = order
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "order": order})
 
 	case "merge":
 		resp, err := sv.mergeSubs(s, req.NoRestart)

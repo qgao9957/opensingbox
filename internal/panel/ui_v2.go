@@ -1104,6 +1104,99 @@ function shModal(id){
   +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="shsave" data-id="'+esc(id||'')+'">保存</button><button data-act="closemodal">取消</button></div>';
  openModal(h);
 }
+/* ---------------- 订阅管理 → 节点命名规则 ---------------- */
+function subRule(){var r=(S.subs&&S.subs.rule)||{};r.normalize=null;return r}
+function subRuleCard(srcs){
+ var r=JSON.parse(JSON.stringify(subRule()));
+ var open=!!S.subrule;
+ var h='<div class="card" style="margin-bottom:12px"><h3>节点命名规则<span class="r"><span class="badge'+(r.on?' g':'')+'">'+(r.on?'已启用':'未启用')+'</span><button class="sm" data-act="srOpen">'+(open?'收起':'展开')+'</button></span></h3>';
+ if(!open){
+  h+='<div class="mini">合并订阅后统一改节点名：加订阅名前缀、批量替换、把「香港/日本」这类地区词折成 HK/JP 短标签，还能排订阅顺序。'
+   +(r.on?('当前：'+(r.prefix?'加前缀「'+esc(r.sep||'-')+'」':'不加前缀')+' · 替换 '+(r.renames||[]).length+' 条 · 地区词 '+(r.regions||[]).length+' 条'):'不启用时保持「订阅名-节点名」的老样子')+'。</div></div>';
+  return h;
+ }
+ h+='<div class="row"><div><div class="name">启用命名规则</div><div class="sub">关掉就回到默认的「订阅名-节点名」。</div></div>'
+  +'<div class="right"><button class="switch'+(r.on?' on':'')+'" data-act="srFlag" data-k="on"><i></i></button></div></div>'
+  +'<div class="row"><div><div class="name">节点名前加订阅名</div><div class="sub">多机场混在一起时，一眼看出节点来自哪家。</div></div>'
+  +'<div class="right"><button class="switch'+(r.prefix!==false?' on':'')+'" data-act="srFlag" data-k="prefix"><i></i></button></div></div>'
+  +'<div class="flex" style="margin-top:8px"><span class="sect" style="margin:0;min-width:96px">分隔符</span>'
+  +'<input id="srSep" type="text" value="'+esc(r.sep||'-')+'" style="width:80px" placeholder="-"></div>';
+
+ /* 批量替换 */
+ h+='<div class="hr"></div><div class="sect">批量替换 <button class="sm" data-act="srRenameAdd">+ 添加</button></div>'
+  +'<div class="mini">按顺序对节点名做字符串替换，例如把「专线」换成「IPLC」、把机场代号去掉。</div>'
+  +'<div style="max-height:220px;overflow:auto;padding-right:4px">';
+ (r.renames||[]).forEach(function(x,i){
+  h+='<div class="flex" style="margin-top:8px;align-items:center">'
+   +'<input type="text" value="'+esc(x.from||'')+'" placeholder="原文本" oninput="srSet(\'renames\','+i+',\'from\',this.value)" style="flex:1;min-width:110px">'
+   +'<span class="mini">→</span>'
+   +'<input type="text" value="'+esc(x.to||'')+'" placeholder="替换成" oninput="srSet(\'renames\','+i+',\'to\',this.value)" style="flex:1;min-width:110px">'
+   +'<button class="sm'+(x.on?' pri':'')+'" data-act="srTog" data-k="renames" data-i="'+i+'">'+(x.on?'开':'关')+'</button>'
+   +'<button class="sm" data-act="srDel" data-k="renames" data-i="'+i+'">✕</button></div>';
+ });
+ if(!(r.renames||[]).length)h+='<div class="empty">还没有替换条目</div>';
+ h+='</div>';
+
+ /* 地区关键词 */
+ h+='<div class="hr"></div><div class="sect">地区关键词 <button class="sm" data-act="srRegionAdd">+ 添加</button> <button class="sm" data-act="srRegionFill">填充常用地区</button></div>'
+  +'<div class="mini">节点名里出现关键词就换成短标签，例如「香港 01」→「HK 01」。填好的词表只影响合并后的显示名，不改节点本身。</div>'
+  +'<div style="max-height:300px;overflow:auto;padding-right:4px">';
+ (r.regions||[]).forEach(function(x,i){
+  h+='<div class="flex" style="margin-top:8px;align-items:center">'
+   +'<input type="text" value="'+esc(x.kw||'')+'" placeholder="关键词，如 香港" oninput="srSet(\'regions\','+i+',\'kw\',this.value)" style="flex:1;min-width:110px">'
+   +'<span class="mini">→</span>'
+   +'<input type="text" value="'+esc(x.label||'')+'" placeholder="标签，如 HK" oninput="srSet(\'regions\','+i+',\'label\',this.value)" style="width:90px">'
+   +'<button class="sm'+(x.on?' pri':'')+'" data-act="srTog" data-k="regions" data-i="'+i+'">'+(x.on?'开':'关')+'</button>'
+   +'<button class="sm" data-act="srDel" data-k="regions" data-i="'+i+'">✕</button></div>';
+ });
+ if(!(r.regions||[]).length)h+='<div class="empty">还没有地区词</div>';
+ h+='</div>';
+
+ /* 订阅顺序 */
+ var order=(r.order||[]).slice();
+ srcs.forEach(function(x){if(order.indexOf(x.id)<0)order.push(x.id)});
+ var nameOf={};srcs.forEach(function(x){nameOf[x.id]=x.name});
+ h+='<div class="hr"></div><div class="sect">订阅顺序</div>'
+  +'<div class="mini">顺序决定节点在池子里的先后（也就决定测速列表、失败重试的默认次序）。桌面端可以直接拖动，手机端点 ▲▼。</div>'
+  +'<div class="mini" style="color:var(--warn)">改名会换掉节点标签：链式代理、出口组里写死的旧节点名会失效，改完记得回去看一眼。</div>'
+  +'<div id="srOrder" style="margin-top:8px">';
+ order.forEach(function(id,i){
+  h+='<div class="flex" draggable="true" data-oid="'+esc(id)+'" data-idx="'+i+'" style="align-items:center;margin-top:6px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;cursor:grab">'
+   +'<span class="mini" style="min-width:22px">'+(i+1)+'</span><b style="flex:1">'+esc(nameOf[id]||id)+'</b>'
+   +'<button class="sm" data-act="srMove" data-i="'+i+'" data-d="-1">▲</button>'
+   +'<button class="sm" data-act="srMove" data-i="'+i+'" data-d="1">▼</button></div>';
+ });
+ if(!order.length)h+='<div class="empty">还没有订阅可排序</div>';
+ h+='</div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="srSave">保存并重新合并</button>'
+  +'<button class="sm" data-act="srReset">恢复默认</button></div></div>';
+ return h;
+}
+/* 规则编辑只改 S.subs.rule 这份草稿，点保存才提交 */
+function srDraft(){
+ var r=(S.subs&&S.subs.rule)||{};
+ if(!r.renames)r.renames=[];
+ if(!r.regions)r.regions=[];
+ if(!r.order)r.order=[];
+ S.subs.rule=r;
+ return r;
+}
+function srSet(k,i,f,v){var r=srDraft();if(!r[k][i])return;r[k][i][f]=v}
+function srMove(i,d){
+ var r=srDraft();
+ var ids=(r.order||[]).slice();
+ ((S.subs&&S.subs.sources)||[]).forEach(function(x){if(ids.indexOf(x.id)<0)ids.push(x.id)});
+ var j=i+d;if(j<0||j>=ids.length)return;
+ var t=ids[i];ids[i]=ids[j];ids[j]=t;
+ r.order=ids;renderSetting();
+}
+function srSave(){
+ var r=srDraft();
+ api('/api/subs','POST',{action:'rule',rule:r}).then(function(d){
+  toast(d.warn?('已保存，但合并失败：'+d.warn):('已保存，当前 '+((d.nodes||d.added||0))+' 个节点'));
+  return api('/api/subs');
+ }).then(function(x){S.subs=x;refresh()}).catch(function(e){toast(e.message)});
+}
 function openAddSub(){
  var h='<h3>添加订阅或节点<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
   +'<div class="tabs2">'+[['login','登录'],['sub','订阅'],['node','节点']].map(function(t){return '<button class="tab2'+((S.subtab||'sub')===t[0]?' on':'')+'" data-act="subtab" data-s="'+t[0]+'">'+t[1]+'</button>'}).join('')+'</div><div id="subform"></div>';
@@ -1476,6 +1569,7 @@ function renderSetting(){
   var srcs=(S.subs&&S.subs.sources)||[];
   var shares=((S.shares&&S.shares.shares)||[]);
   var sg={};((S.subGroups||[]).forEach(function(g){sg[g.name]=g}));
+  html+=subRuleCard(srcs);
   html+='<div class="card" style="margin-bottom:12px"><h3>订阅分享<span class="r"><button class="sm" data-act="shtoggle">'+(S.shop?'收起':'展开')+'</button> <button class="pri sm" data-act="shnew">+</button></span></h3>';
   if(!S.shop){
    html+='<div class="mini">把已拉取的订阅单独发布成一个订阅地址发给别人；只有你在弹窗里勾选的订阅，其节点才会被放出去，不开就是默认全部。</div>';
@@ -1793,6 +1887,23 @@ function renderSetting(){
    +'<div class="flex"><a class="sm pri" href="/api/v2/diag" download="opensingbox-diag.txt">导出诊断包</a><span class="mini">已去掉密码、密钥、节点和订阅地址，可以直接贴到公开 issue</span></div></div>';
  }
  $('view').innerHTML=html;
+ if(tab==='sub')bindSubOrder();
+}
+/* 桌面端拖动排序；手机端点 ▲▼，两者都只改本地草稿 */
+function bindSubOrder(){
+ var box=$('srOrder');if(!box)return;
+ var drag=null;
+ Array.prototype.forEach.call(box.querySelectorAll('[data-oid]'),function(el){
+  el.addEventListener('dragstart',function(){drag=el;el.style.opacity='.5'});
+  el.addEventListener('dragend',function(){el.style.opacity='1';drag=null;var r=srDraft();
+   var ids=Array.prototype.map.call(box.querySelectorAll('[data-oid]'),function(x){return x.getAttribute('data-oid')});
+   r.order=ids;renderSetting()});
+  el.addEventListener('dragover',function(e){
+   e.preventDefault();if(!drag||drag===el)return;
+   var r=box.getBoundingClientRect(),mid=r.top+r.height/2;
+   if(e.clientY<mid)box.insertBefore(drag,el);else box.insertBefore(drag,el.nextSibling);
+  });
+ });
 }
 function loadSettings(){api('/api/settings').then(function(d){S.settings=d||{};if(S.page==='setting'){var t=S.tab.set;if(t==='dev'||t==='dns'||t==='panel'){/* 已渲染的输入框不回填，避免打断输入 */}}}).catch(function(){})}
 
@@ -2299,12 +2410,22 @@ function act(name,d,el){
  if(name==='subedit'){toast('订阅改名/改地址下一版做，现在删掉重加最快');return}
  if(name==='addsub'){var u=$('suburl').value.trim(),n=$('subname').value.trim();if(!u){toast('先填订阅链接');return}
   toast('拉取订阅…');api('/api/subs','POST',{action:'add',url:u,name:n}).then(function(){return api('/api/subs','POST',{action:'merge'})}).then(function(){toast('已合并');refresh();renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='srOpen'){S.subrule=!S.subrule;renderSetting();return}
+ if(name==='srSave'){srSave();return}
+ if(name==='srMove'){srMove(Number(d.i),Number(d.d));return}
+ if(name==='srTog'){var r3=srDraft(),k3=d.k,i3=Number(d.i);if(r3[k3]&&r3[k3][i3]){r3[k3][i3].on=!r3[k3][i3].on;renderSetting()}return}
+ if(name==='srDel'){var r4=srDraft(),k4=d.k,i4=Number(d.i);if(r4[k4]){r4[k4].splice(i4,1);renderSetting()}return}
+ if(name==='srRenameAdd'){var r5=srDraft();r5.renames.push({from:'',to:'',on:true});renderSetting();return}
+ if(name==='srRegionAdd'){var r6=srDraft();r6.regions.push({kw:'',label:'',on:true});renderSetting();return}
+ if(name==='srRegionFill'){api('/api/subs/regions').then(function(d){var r7=srDraft();r7.regions=d.regions||[];renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='srReset'){if(!confirm('恢复成默认（加前缀、不改名、无地区词）？'))return;var r8={on:false,prefix:true,sep:'-',renames:[],regions:[],order:[]};S.subs.rule=r8;renderSetting();return}
  if(name==='merge'){toast('合并中…');api('/api/subs','POST',{action:'merge'}).then(function(){toast('已更新节点');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='toggleSub'){api('/api/subs','POST',{action:'toggle',id:d.id}).then(function(){return api('/api/subs')}).then(function(x){S.subs=x;renderSetting()}).catch(function(e){toast(e.message)});return}
  if(name==='delSub'){if(!confirm('删除这条订阅源？'))return;api('/api/subs','POST',{action:'del',id:d.id}).then(function(){return api('/api/subs')}).then(function(x){S.subs=x;renderSetting()}).catch(function(e){toast(e.message)});return}
  if(name==='saveLists'){var arr=function(id){return $(id).value.split('\n').map(function(s){return s.trim()}).filter(Boolean)};
   api('/api/settings','PUT',{lists:{direct_cidrs:arr('dcidr'),proxy_cidrs:arr('pcidr'),direct_domains:arr('ddom'),proxy_domains:arr('pdom')}}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='dnssw'){var kk=d.k,p2={};p2[kk]=!((dnsD()||{})[kk]);dnsSave(p2,false);return}
+ if(name==='srFlag'){var kx=d.k,r9=srDraft();r9[kx]=!r9[kx];if(kx==='on'&&r9.on&&!(r9.regions||[]).length){/* 首次开启给一份常用地区词 */}renderSetting();return}
  if(name==='dnsapply'){dnsSave({port:Number($('dnsPort').value||7853),hijack:$('dnsHijack').value==='1'},true);return}
  if(name==='dnscidr'){dnsSave({fake_cidr:($('dnsCidr')?$('dnsCidr').value.trim():'')},true);return}
  if(name==='dnspreset'){if(d.r==='cn'){dnsSave({dir_ups:[{proto:'udp',addr:'223.5.5.5'},{proto:'udp',addr:'119.29.29.29'}]},true)}else{dnsSave({proxy_ups:[{proto:'doh',addr:'https://1.1.1.1/dns-query'},{proto:'doh',addr:'https://dns.google/dns-query'}]},true)}return}

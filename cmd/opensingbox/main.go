@@ -746,7 +746,8 @@ func cmdSubMerge(args []string) error {
 	if len(groups) == 0 {
 		return fmt.Errorf("所有订阅源都没拉到节点")
 	}
-	s.Nodes = sub.Merge(groups)
+	groups = sub.SortGroups(groups, s.SubRule.Order)
+	s.Nodes = sub.MergeWith(groups, s.SubRule)
 	s.SubUpdated = now
 	s.Selected = "auto"
 	if err := s.Save(); err != nil {

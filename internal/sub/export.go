@@ -366,37 +366,9 @@ func gList(m map[string]any, k string) []string {
 	return nil
 }
 
-// Merge 把多条订阅的节点合成一份：
-//   - 标签加上源名前缀，避免不同机场同名；
-//   - 同协议 + 同服务器 + 同端口 + 同凭据视为重复，只保留第一个；
-//   - 标签重名时自动加 -2、-3。
+// Merge 是老口径的合并：只加「订阅名-」前缀，不做改名替换。
 func Merge(groups []NamedNodes) []store.Node {
-	out := make([]store.Node, 0)
-	seenKey := map[string]bool{}
-	seenTag := map[string]bool{}
-	for _, g := range groups {
-		for _, n := range g.Nodes {
-			key := nodeKey(n)
-			if key != "" && seenKey[key] {
-				continue
-			}
-			if key != "" {
-				seenKey[key] = true
-			}
-			tag := n.Tag
-			if g.Name != "" {
-				tag = g.Name + "-" + tag
-			}
-			tag = uniqueTag(tag, seenTag)
-			n.Tag = tag
-			n.Source = g.Name
-			if n.Outbound != nil {
-				n.Outbound["tag"] = tag
-			}
-			out = append(out, n)
-		}
-	}
-	return out
+	return MergeWith(groups, store.SubRule{})
 }
 
 // NamedNodes 是一组带来源名的节点（一个订阅拉下来的结果）。

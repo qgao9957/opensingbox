@@ -72,15 +72,19 @@ IP 统一成 CIDR，重复项去掉，域名表里写 IP 会被忽略；进程�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/subs` | 订阅源列表 `sources[{id,name,url,count,updated,disabled}]`、`token`、`path`（`/sub/<token>`）、`lan`（拼好的局域网基址）、`nodes`、`updated`；首次调用会自动生成 `sub_token` 并保存 |
+| GET | `/api/subs` | 订阅源列表 `sources[{id,name,url,count,updated,disabled}]`、`token`、`path`（`/sub/<token>`）、`lan`（拼好的局域网基址）、`nodes`、`updated`、`rule`（当前命名规则）；首次调用会自动生成 `sub_token` 并保存 |
 | POST | `/api/subs` | `{"action":"add","name":"机场A","url":"https://..."}` 加源；`{"action":"del","id":"..."}` 删源；`{"action":"toggle","id":"..."}` 启停；`{"action":"merge"}` 拉取全部启用源并合并；`{"action":"reset_token"}` 重置订阅口令 |
+| POST | `/api/subs` | `{"action":"rule","rule":{"on":true,"prefix":true,"sep":"｜","renames":[{"from":"专线","to":"IPLC","on":true}],"regions":[{"kw":"香港","label":"HK","on":true}],"order":["<订阅id>"]}}` 保存命名规则并立刻重新合并（没节点时只保存）；`{"action":"reorder","ids":["<订阅id>",...]}` 只调顺序，没提到的接在后面 |
+| GET | `/api/subs/regions` | 默认地区关键词表 `regions[{kw,label,on}]`，面板「填充常用地区」用它 |
 | GET | `/sub/<token>` | 公开订阅入口，不需要登录。默认输出整体 base64 的链接列表；`?target=clash` 输出 Clash / mihomo 片段（`proxies` + `proxy-groups`）；`?target=links` 输出明文分享链接。口令不匹配返回 404 |
 
 `merge` 返回 `{"ok":true,"added":N,"sources":[{id,name,count,naive,updated}],"errors":[...],"nodes":N,"updated":"...","warn":"..."}`；
 合并后节点写入 `settings.json` 的 `nodes`、`selected` 回 `auto`，随后重新渲染配置、校验并重启内核
 （无服务管理时 `warn` 里说明原因，节点与配置仍然落盘）。
 
-合并规则：节点名加「源名-」前缀；同协议 + 同服务器 + 同端口 + 同凭据的重复节点只留一条；重名不同节点加 `-2`、`-3`。
+合并规则：同协议 + 同服务器 + 同端口 + 同凭据的重复节点只留一条；重名不同节点加 `-2`、`-3`。
+命名规则（`sub_rule`）`on` 关闭时只加「源名-」前缀（老行为）；开启后按 `renames` 替换 → `regions` 折地区词
+（相邻重复标签折叠，「美国 洛杉矶 04」→「US 04」）→ `prefix` + `sep` 加前缀；`order` 决定各订阅节点的先后。
 
 对外订阅响应头固定带 `Cache-Control: no-store` 与 `Profile-Update-Interval: 24`。
 

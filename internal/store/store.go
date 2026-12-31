@@ -344,6 +344,76 @@ type SubSource struct {
 	Disabled bool   `json:"disabled"`
 }
 
+// SubRename 是「节点名批量替换」的一条：把 From 换成 To。
+type SubRename struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	On   bool   `json:"on"`
+}
+
+// SubRegion 是「地区关键词 → 短标签」的一条：节点名里含 Kw 就换成 Label（如 香港 → HK）。
+type SubRegion struct {
+	Kw    string `json:"kw"`
+	Label string `json:"label"`
+	On    bool   `json:"on"`
+}
+
+// SubRule 是合并订阅时的统一改名规则。
+// On 为 false 时保持老行为：只加「订阅名-」前缀，不做替换。
+type SubRule struct {
+	On      bool        `json:"on"`
+	Prefix  bool        `json:"prefix"`  // 节点名前加订阅名
+	Sep     string      `json:"sep"`     // 前缀分隔符，默认 -
+	Renames []SubRename `json:"renames"` // 批量替换，按顺序生效
+	Regions []SubRegion `json:"regions"` // 地区关键词归一
+	Order   []string    `json:"order"`   // 订阅 id 的顺序，决定节点在池子里的先后
+}
+
+// DefaultRegions 是常用的地区关键词表，面板里点「填充常用地区」就是这一份。
+func DefaultRegions() []SubRegion {
+	pairs := [][2]string{
+		{"香港", "HK"}, {"Hong Kong", "HK"}, {"深港", "HK"},
+		{"台湾", "TW"}, {"台北", "TW"}, {"新北", "TW"}, {"彰化", "TW"},
+		{"日本", "JP"}, {"东京", "JP"}, {"大阪", "JP"}, {"埼玉", "JP"}, {"沪日", "JP"},
+		{"新加坡", "SG"}, {"狮城", "SG"}, {"Singapore", "SG"},
+		{"美国", "US"}, {"洛杉矶", "US"}, {"圣何塞", "US"}, {"西雅图", "US"}, {"纽约", "US"}, {"达拉斯", "US"}, {"硅谷", "US"},
+		{"韩国", "KR"}, {"首尔", "KR"}, {"春川", "KR"},
+		{"英国", "UK"}, {"伦敦", "UK"}, {"德国", "DE"}, {"法兰克福", "DE"},
+		{"法国", "FR"}, {"巴黎", "FR"}, {"荷兰", "NL"}, {"阿姆斯特丹", "NL"},
+		{"俄罗斯", "RU"}, {"莫斯科", "RU"}, {"土耳其", "TR"}, {"伊斯坦布尔", "TR"},
+		{"澳大利亚", "AU"}, {"悉尼", "AU"}, {"印度", "IN"}, {"巴西", "BR"}, {"阿根廷", "AR"},
+		{"马来西亚", "MY"}, {"吉隆坡", "MY"}, {"泰国", "TH"}, {"越南", "VN"}, {"菲律宾", "PH"},
+	}
+	out := make([]SubRegion, 0, len(pairs))
+	for _, p := range pairs {
+		out = append(out, SubRegion{Kw: p[0], Label: p[1], On: true})
+	}
+	return out
+}
+
+// Normalize 把规则补成能直接用的样子。
+func (r *SubRule) Normalize() {
+	if strings.TrimSpace(r.Sep) == "" {
+		r.Sep = "-"
+	}
+	out := make([]SubRename, 0, len(r.Renames))
+	for _, x := range r.Renames {
+		if strings.TrimSpace(x.From) == "" {
+			continue
+		}
+		out = append(out, x)
+	}
+	r.Renames = out
+	regs := make([]SubRegion, 0, len(r.Regions))
+	for _, x := range r.Regions {
+		if strings.TrimSpace(x.Kw) == "" {
+			continue
+		}
+		regs = append(regs, x)
+	}
+	r.Regions = regs
+}
+
 // RateLimit 是对某个源 IP 段（局域网里的一台或一批设备）的限速，单位 kbit/s，0 表示该方向不限。
 type RateLimit struct {
 	CIDR string `json:"cidr"`
@@ -388,6 +458,7 @@ type Settings struct {
 	Mode         string      `json:"mode"`
 	SubURL       string      `json:"sub_url"`
 	Subs         []SubSource `json:"subs"`
+	SubRule      SubRule     `json:"sub_rule"`
 	SubToken     string      `json:"sub_token"`
 	Shares       []SubShare  `json:"shares,omitempty"`
 	SubUpdated   string      `json:"sub_updated"`
