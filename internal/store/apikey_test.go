@@ -109,3 +109,38 @@ func TestAPIKeyGroupAndExpire(t *testing.T) {
 		t.Fatal("两天后应该算过期")
 	}
 }
+
+func TestRevealAndRegen(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("OPENSINGBOX_ROOT", root)
+	ks, k, token, err := NewAPIKey("回显用例", "read", 30, nil, nil)
+	if err != nil {
+		t.Fatalf("建 Key 失败：%v", err)
+	}
+	if k.Enc == "" {
+		t.Fatal("没有写入可回显的密文")
+	}
+	got, err := ks.RevealKey(k.ID)
+	if err != nil || got != token {
+		t.Fatalf("回显不一致：%v %q != %q", err, got, token)
+	}
+	fresh := LoadAPIKeys()
+	nt, err := fresh.RegenKey(k.ID)
+	if err != nil {
+		t.Fatalf("重发失败：%v", err)
+	}
+	if nt == token {
+		t.Fatal("重发后 token 没变")
+	}
+	if _, ok := fresh.Verify(token); ok {
+		t.Fatal("旧 token 还能用")
+	}
+	if _, ok := fresh.Verify(nt); !ok {
+		t.Fatal("新 token 不能用")
+	}
+	// 老 Key（没有 Enc）回显要给出明确错误
+	fresh.Keys[0].Enc = ""
+	if _, err := fresh.RevealKey(k.ID); err == nil {
+		t.Fatal("没有密文却回显成功")
+	}
+}

@@ -17,7 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/qgao9957/opensingbox/internal/core"
 	"github.com/qgao9957/opensingbox/internal/store"
+	"github.com/qgao9957/opensingbox/internal/svc"
 )
 
 // DNSQuery 是一条解析流水。
@@ -44,6 +46,7 @@ var (
 	relayTarget string
 	relayOn     bool
 	relayErr    string
+	relayGen    int // 中继代次：老一轮 goroutine 退出时不误判新一轮
 )
 
 const (
@@ -92,13 +95,17 @@ func snapshotDNSQueries() []DNSQuery {
 // StartDNSRelay 按当前设置启动（或停掉）DNS 中继。面板启动时调一次，
 // 每次保存 DNS 设置后也会调，让端口 / 开关改动立即生效。
 func StartDNSRelay() {
+	relayMu.Lock()
+	defer relayMu.Unlock()
+	startRelayLocked()
+}
+
+func startRelayLocked() {
 	s, err := store.Load()
 	if err != nil {
 		return
 	}
 	d := s.DNS
-	relayMu.Lock()
-	defer relayMu.Unlock()
 	closeRelayLocked()
 	if !d.Capture || !(d.Hijack || d.Listen53) {
 		relayOn = false
@@ -107,22 +114,190 @@ func StartDNSRelay() {
 	}
 	port := d.Port
 	target := "127.0.0.1:" + strconv.Itoa(d.CorePort())
-	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+	udp, err := listenUDP(port)
 	if err != nil {
-		relayOn = false
-		relayErr = "UDP " + strconv.Itoa(port) + " 端口占用：" + err.Error()
+		// 自愈第一步：端口可能被内核自己占着（上次面板退出时把公网端口交还过内核），
+		// 先把内核改回只听 127.0.0.1:<端口+100>，再抢回公网端口。
+		if reclaimKernelPort(s) {
+			udp, err = listenUDP(port)
+		}
+	}
+	if err != nil {
+		// 自愈：中继占不到端口就回落成「不采集」，把公网端口交回内核自己听，
+		// 否则内核还盯着 127.0.0.1:<端口+100>，局域网解析会直接断。
+		fallbackToCoreLocked("UDP " + strconv.Itoa(port) + " 端口占用：" + err.Error())
 		return
 	}
 	tcp, terr := net.Listen("tcp", ":"+strconv.Itoa(port))
 	relayUDP, relayTCP, relayTarget = udp, tcp, target
 	relayOn = true
 	relayErr = ""
-	go relayUDPLoop(udp, target)
+	relayGen++
+	gen := relayGen
+	// 中继抢到公网端口后，把内核配置落成「只听 127.0.0.1:<端口+100>」，
+	// 这样内核下次重启也不会跟中继抢 7853。
+	_ = core.WriteConfig(s)
+	go relayUDPLoop(udp, target, gen)
 	if terr == nil {
-		go relayTCPLoop(tcp, target)
+		go relayTCPLoop(tcp, target, gen)
 	} else {
 		relayErr = "TCP 端口未监听（" + terr.Error() + "），只影响走 TCP 的 DNS"
 	}
+	startWatchdog()
+}
+
+func listenUDP(port int) (*net.UDPConn, error) {
+	return net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+}
+
+// reclaimKernelPort 让内核退回只监听 127.0.0.1:<端口+100>，把公网端口让给中继。
+func reclaimKernelPort(s *store.Settings) bool {
+	if err := core.WriteConfig(s); err != nil {
+		return false
+	}
+	_ = svc.CoreRestart()
+	time.Sleep(600 * time.Millisecond) // 等内核让出端口
+	return true
+}
+
+// ShutdownDNSRelay 面板退出前调用：把公网 DNS 端口交还内核。
+// 不改设置里的采集开关，下次面板起来会自己再抢回来。
+func ShutdownDNSRelay() {
+	relayMu.Lock()
+	wasOn := relayOn
+	closeRelayLocked()
+	relayOn = false
+	relayMu.Unlock()
+	if !wasOn {
+		return
+	}
+	s, err := store.Load()
+	if err != nil || !s.DNS.Capture {
+		return
+	}
+	if err := core.WriteConfigNoCapture(s); err != nil {
+		return
+	}
+	_ = svc.CoreRestart()
+}
+
+// fallbackToCoreLocked 把设置里的采集开关关掉，并让内核重新监听公网端口。
+// 调用方必须已持有 relayMu。
+func fallbackToCoreLocked(reason string) {
+	relayOn = false
+	relayErr = reason
+	s, err := store.Load()
+	if err != nil || !s.DNS.Capture {
+		return
+	}
+	s.DNS.Capture = false
+	if err := s.Save(); err != nil {
+		relayErr = reason + "；回落失败（回写设置出错：" + err.Error() + "）"
+		return
+	}
+	if err := core.WriteConfig(s); err != nil {
+		relayErr = reason + "；回落失败（生成配置出错：" + err.Error() + "）"
+		return
+	}
+	relayErr = reason + "；已自动关闭解析采集，公网端口交回内核，DNS 不会中断。"
+	scheduleRecover()
+	// 重启内核放在锁外，避免和 svc 内部状态互相等待
+	go func() { _ = svc.CoreRestart() }()
+}
+
+var (
+	recoverMu  sync.Mutex
+	recovering bool
+)
+
+// scheduleRecover 回落之后在后台再试三次（间隔 30 秒），端口一空出来就自己恢复采集。
+func scheduleRecover() {
+	recoverMu.Lock()
+	if recovering {
+		recoverMu.Unlock()
+		return
+	}
+	recovering = true
+	recoverMu.Unlock()
+	go func() {
+		defer func() {
+			recoverMu.Lock()
+			recovering = false
+			recoverMu.Unlock()
+		}()
+		for i := 0; i < 3; i++ {
+			time.Sleep(30 * time.Second)
+			s, err := store.Load()
+			if err != nil || s.DNS.Capture || !(s.DNS.Hijack || s.DNS.Listen53) {
+				return // 用户自己开回来了或者干脆关了，不再插手
+			}
+			s.DNS.Capture = true
+			if err := s.Save(); err != nil {
+				return
+			}
+			StartDNSRelay() // 还是起不来会再次回落，重试次数用完就停
+			relayMu.Lock()
+			on := relayOn
+			relayMu.Unlock()
+			if on {
+				return
+			}
+		}
+	}()
+}
+
+// markDead 记录某一代中继退出，交给看门狗重试。
+func markDead(gen int, why string) {
+	relayMu.Lock()
+	if gen == relayGen {
+		relayOn = false
+		if relayErr == "" {
+			relayErr = why
+		}
+	}
+	relayMu.Unlock()
+}
+
+var watchOnce sync.Once
+
+// startWatchdog 起一个轻量看门狗：采集中但中继没在听，就重试一次；再失败就回落。
+func startWatchdog() {
+	watchOnce.Do(func() {
+		go func() {
+			fails := 0
+			for range time.Tick(20 * time.Second) {
+				s, err := store.Load()
+				if err != nil || !s.DNS.Capture {
+					fails = 0
+					continue
+				}
+				relayMu.Lock()
+				alive := relayOn
+				relayMu.Unlock()
+				if alive {
+					fails = 0
+					continue
+				}
+				StartDNSRelay() // 内部失败会自动回落并停掉采集
+				relayMu.Lock()
+				up := relayOn
+				relayMu.Unlock()
+				if up {
+					fails = 0
+					continue
+				}
+				if fails++; fails >= 3 {
+					// 连续三次起不来，说明端口一直被占，别再空转了
+					relayMu.Lock()
+					if reason := relayErr; reason == "" {
+						relayErr = "中继多次启动失败，已停止重试"
+					}
+					relayMu.Unlock()
+					return
+				}
+			}
+		}()
+	})
 }
 
 func closeRelayLocked() {
@@ -143,11 +318,12 @@ func RelayStatus() map[string]any {
 	return map[string]any{"on": relayOn, "error": relayErr, "target": relayTarget}
 }
 
-func relayUDPLoop(conn *net.UDPConn, target string) {
+func relayUDPLoop(conn *net.UDPConn, target string, gen int) {
 	buf := make([]byte, 4096)
 	for {
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err != nil {
+			markDead(gen, "DNS 中继 UDP 监听已退出，正在重试…")
 			return
 		}
 		pkt := make([]byte, n)
@@ -163,10 +339,11 @@ func relayUDPLoop(conn *net.UDPConn, target string) {
 	}
 }
 
-func relayTCPLoop(ln net.Listener, target string) {
+func relayTCPLoop(ln net.Listener, target string, gen int) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
+			markDead(gen, "DNS 中继 TCP 监听已退出，正在重试…")
 			return
 		}
 		go func(c net.Conn) {

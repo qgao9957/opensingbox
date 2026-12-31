@@ -640,6 +640,18 @@ func Render(s *store.Settings) ([]byte, error) {
 
 // WriteConfig 按设置里选的内核生成并原子写入对应配置文件，
 // 另一个内核的旧配置保留着，切回去不用重新生成。
+// WriteConfigNoCapture 生成一份「内核自己监听 DNS 公网端口」的配置，
+// 不读也不改设置里的采集开关 —— 面板退出时用它把 DNS 交还内核。
+func WriteConfigNoCapture(s *store.Settings) error {
+	cp := *s
+	cp.DNS = s.DNS
+	if cp.DNS.Capture {
+		cp.DNS.Capture = false
+		return WriteConfig(&cp)
+	}
+	return WriteConfig(s)
+}
+
 func WriteConfig(s *store.Settings) error {
 	kind := store.NormalizeCore(s.Core)
 	if kind == store.CoreMihomo {

@@ -162,6 +162,7 @@ type keyView struct {
 	Write    []string `json:"write"`
 	ReadLab  []string `json:"read_labels"`
 	WriteLab []string `json:"write_labels"`
+	CanView  bool     `json:"can_view"` // 有没有可回显的明文副本
 }
 
 // handleAPIKeys 处理 /api/v2/apikeys：GET 列表，POST 增删与启停。
@@ -187,6 +188,34 @@ func (sv *Server) handleAPIKeys(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch req.Action {
+		case "reveal":
+			ks := store.LoadAPIKeys()
+			token, err := ks.RevealKey(req.ID)
+			if err != nil {
+				writeJSON(w, 400, map[string]any{"error": err.Error()})
+				return
+			}
+			sv.audit(r, store.AuditKey, "查看密钥明文", req.ID, true)
+			writeJSON(w, 200, map[string]any{"ok": true, "token": token})
+		case "regen":
+			ks := store.LoadAPIKeys()
+			if !ks.HasID(req.ID) {
+				writeJSON(w, 400, map[string]any{"error": "找不到这把 Key"})
+				return
+			}
+			token, err := ks.RegenKey(req.ID)
+			if err != nil {
+				writeJSON(w, 400, map[string]any{"error": err.Error()})
+				return
+			}
+			if err := store.SaveAPIKeys(ks); err != nil {
+				writeJSON(w, 500, map[string]any{"error": err.Error()})
+				return
+			}
+			sv.audit(r, store.AuditKey, "重发密钥", req.ID, true)
+			out := apiKeyPayload()
+			out["token"] = token
+			writeJSON(w, 200, out)
 		case "group_add":
 			label := strings.TrimSpace(req.Label)
 			if label == "" {
@@ -317,6 +346,7 @@ func keyOf(k store.APIKey, now time.Time) keyView {
 		Write:    append([]string{}, k.Write...),
 		ReadLab:  moduleLabels(k.Read),
 		WriteLab: moduleLabels(k.Write),
+		CanView:  k.Enc != "",
 	}
 }
 

@@ -73,6 +73,11 @@ func (sv *Server) handleV2DNS(w http.ResponseWriter, r *http.Request) {
 		if body.Apply {
 			// DNS 端口/采集开关可能变了，中继要跟着重启
 			StartDNSRelay()
+			// 中继起不来时会把采集开关自动关掉并回写设置，这里要重新读一遍，
+			// 否则 applyCore 会拿旧缓存把「交还内核」的配置又改回 127.0.0.1
+			_ = sv.reload()
+			s = sv.settings()
+			resp["dns"] = s.DNS
 			if err := sv.applyCore(); err != nil {
 				// 配置已经存下来了，只是内核没重启成功（容器里没有服务管理会走到这）
 				resp["ok"] = true

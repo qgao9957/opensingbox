@@ -88,7 +88,8 @@ main{flex:1;min-width:0;padding:14px 16px 80px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card2);color:var(--txt)}
 .chip b{font-weight:600;color:var(--mut)}
-@media (max-width:640px){#modal .tablewrap{max-height:24vh!important}.chips{gap:5px}.chip{font-size:11.5px;padding:3px 8px}.mhide{display:none!important}}
+.only-m{display:none}
+@media (max-width:640px){#modal .tablewrap{max-height:24vh!important}.chips{gap:5px}.chip{font-size:11.5px;padding:3px 8px}.mhide{display:none!important}.only-m{display:inline-block}}
 .row .sub{font-size:11.5px;color:var(--mut)}
 .row .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 select,input,button,textarea{font-family:inherit;font-size:12.5px}
@@ -1231,6 +1232,10 @@ function dnsqSearch(){
  S.dnsqQ=qi?qi.value.trim():'';S.dnsqMode=fi?fi.value:'';S.dnsqPage=1;dnsqLoad(true);
 }
 function dnsqPage(p){S.dnsqPage=Number(p||1);dnsqLoad(true)}
+function dnsqRecover(){
+ // 回落过一版（采集被自动关掉）时，点这里重新开：打开采集并重载内核
+ dnsSave({capture:true},true,function(r){toast((r&&r.warn)||'已重新开启采集');dnsqLoad(true)});
+}
 function dnsSave(patch,apply,cb){
  var d=JSON.parse(JSON.stringify(dnsD()||{}));
  Object.keys(patch||{}).forEach(function(k){d[k]=patch[k]});
@@ -1354,8 +1359,10 @@ function dnsPage(){
  var dq=S.dnsq||{items:[],total:0,page:1,pages:1,size:10,window:'3 分钟',cap:2000,relay:{}};
  if(!S.dnsqAt||Date.now()-S.dnsqAt>3000)dnsqLoad(!S.dnsq);
  var rl=dq.relay||{},fq=S.dnsqQ||'';
- h+='<div class="card"><h3>域名解析查询<span class="r"><span class="badge'+(rl.on?' g':' y')+'">'+(rl.on?'采集中':'未采集')+'</span><button class="sm" data-act="dnsqrefresh">刷新</button></span></h3>'
-  +'<div class="mini">面板接管 DNS 端口后转发给内核，顺手记一条流水：只留最近 '+esc(dq.window||'3 分钟')+'、最多 '+esc(dq.cap||2000)+' 条，全在内存里，不写日志文件。</div>'
+ h+='<div class="card"><h3>域名解析查询<span class="r"><span class="badge'+(rl.on?' g':' y')+'">'+(rl.on?'采集中':'未采集')+'</span>'
+  +((!rl.on&&(d.hijack||d.listen53))?'<button class="sm" data-act="dnsqrecover">开启解析采集</button>':'')
+  +'<button class="sm" data-act="dnsqrefresh">刷新</button></span></h3>'
+  +'<div class="mini">面板接管 DNS 端口后转发给内核，顺手记一条流水：只留最近 '+esc(dq.window||'3 分钟')+'、最多 '+esc(dq.cap||2000)+' 条，全在内存里，不写日志文件。面板起不来或端口被占时会自动回落成内核直听，不会让局域网 DNS 断。</div>'
   +(rl.error?'<div class="mini" style="color:var(--warn)">中继提示：'+esc(rl.error)+'</div>':'')
   +'<div class="flex" style="margin-top:10px"><input id="dnsQ" type="text" placeholder="搜索域名 / IP / 终端" value="'+esc(fq)+'" style="flex:1;min-width:150px" onkeydown="if(event.key===\'Enter\')dnsqSearch()">'
   +'<select id="dnsQf" style="min-width:110px">'
@@ -1855,6 +1862,44 @@ function shareDevices(){
 var KM={group:'custom',read:[],write:[],days:0,preset:''};
 function apiMods(){return ((S.api&&S.api.modules)||[])}
 function apiGroups(){return ((S.api&&S.api.groups)||[])}
+var KSHOW={};
+function keyReveal(id,name){
+ if(window.innerWidth<=640){
+  api('/api/v2/apikeys','POST',{action:'reveal',id:id}).then(function(r){
+   KSHOW[id]=r.token||'';tokenModal(r.token||'',name);
+  }).catch(function(e){toast(e.message)});
+  return;
+ }
+ var cell=$('kcell-'+id); if(!cell)return;
+ if(KSHOW[id]){keyHide(id);return}
+ api('/api/v2/apikeys','POST',{action:'reveal',id:id}).then(function(r){
+  KSHOW[id]=r.token||'';
+  cell.innerHTML='<span class="mono" style="word-break:break-all">'+esc(KSHOW[id])+'</span> '
+   +'<button class="sm keye" title="收起" data-act="keyhide" data-id="'+esc(id)+'">🙈</button> '
+   +'<button class="sm" data-act="keycp" data-id="'+esc(id)+'">复制</button>';
+ }).catch(function(e){toast(e.message)});
+}
+function keyHide(id){
+ var cell=$('kcell-'+id); if(!cell)return;
+ delete KSHOW[id];
+ cell.innerHTML='<span class="kpre">'+esc(cell.getAttribute('data-pre')||'')+'</span> '
+  +'<button class="sm keye" data-act="keyreveal" data-id="'+esc(id)+'">👁</button>';
+}
+function keyCopy(id){
+ var t=KSHOW[id]||'';
+ if(!t){toast('先点小眼睛展开');return}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){toast('已复制')},function(){toast('复制失败，手动选中吧')})}
+ else{toast('这个浏览器不支持剪贴板，手动选中复制')}
+}
+function tokenModal(token,name){
+ $('modal').innerHTML='<div class="mbox"><div class="mh"><b>'+esc(name?('「'+name+'」的密钥'):'密钥已生成')+'</b><button class="x" data-act="mclose">×</button></div>'
+  +'<div class="mb"><div class="mini">可以随时回到列表点小眼睛再看；要作废旧密钥就点「重发」。</div>'
+  +'<div class="mono" id="tokbox2" style="margin-top:10px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px;word-break:break-all;font-size:12px">'+esc(token)+'</div>'
+  +'<div class="flex" style="margin-top:12px"><button class="pri" onclick="keyCopy2()">复制密钥</button></div></div></div>';
+ $('modal').classList.add('on');
+}
+function keyCopy2(){var el=$('tokbox2');var t=el?el.textContent:'';if(!t)return;
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){toast('已复制')},function(){toast('复制失败，手动选中吧')})}}
 function apiPage(){
  loadV2();
  if(!S.api||!S.audit)loadAPI();
@@ -1887,9 +1932,18 @@ function apiPage(){
   h+='<table><thead><tr><th>名称</th><th class="mhide">权限</th><th class="mhide">密钥</th><th class="mhide">有效期</th><th class="mhide">最近使用</th><th class="r mhide">次数</th><th class="r">状态</th><th class="r"></th></tr></thead><tbody>';
   kk.forEach(function(k){
    var perm=(k.read_labels||[]).length?('读 '+(k.read_labels||[]).length+' · 写 '+(k.write_labels||[]).length):esc(k.group_label);
-   h+='<tr><td><b>'+esc(k.name)+'</b><div class="mini">'+esc(k.group_label)+'</div></td>'
+   h+='<tr><td><b>'+esc(k.name)+'</b><div class="mini">'+esc(k.group_label)+'</div>'
+    +(k.can_view
+      ?'<div class="only-m" style="margin-top:4px"><button class="sm" data-act="keyreveal" data-id="'+esc(k.id)+'" data-name="'+esc(k.name)+'">👁 查看密钥</button></div>'
+      :'<div class="only-m" style="margin-top:4px"><button class="sm" data-act="keyregen" data-id="'+esc(k.id)+'" data-name="'+esc(k.name)+'">重发密钥</button></div>')
+    +'</td>'
     +'<td class="mini mhide">'+perm+'</td>'
-    +'<td class="mono mini mhide">'+esc(k.prefix)+'…</td>'
+    +'<td class="mono mini mhide" id="kcell-'+esc(k.id)+'" data-pre="'+esc(k.prefix)+'…">'
+    +'<span class="kpre">'+esc(k.prefix)+'…</span> '
+    +(k.can_view
+      ?'<button class="sm keye" title="查看完整密钥" data-act="keyreveal" data-id="'+esc(k.id)+'">👁</button>'
+      :'<button class="sm" title="旧密钥没存副本，重发一把" data-act="keyregen" data-id="'+esc(k.id)+'" data-name="'+esc(k.name)+'">重发</button>')
+    +'</td>'
     +'<td class="mini mhide">'+esc(k.expire_at||'永不过期')+'</td>'
     +'<td class="mini mhide">'+esc(k.last_used||'—')+'</td>'
     +'<td class="r mini mhide">'+esc(k.uses||0)+'</td>'
@@ -2470,6 +2524,15 @@ function act(name,d,el){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(function(){toast('已复制')},function(){toast('复制失败，手动选中吧')})}
   else{var rg=document.createRange();rg.selectNodeContents(tb);var sel=window.getSelection();sel.removeAllRanges();sel.addRange(rg);toast('已选中，按 Ctrl+C 复制')}
   return}
+ if(name==='dnsqrecover'){dnsqRecover();return}
+ if(name==='keyreveal'){keyReveal(d.id,d.name);return}
+ if(name==='keyhide'){keyHide(d.id);return}
+ if(name==='keycp'){keyCopy(d.id);return}
+ if(name==='keyregen'){
+  if(!confirm('重发后旧密钥立刻失效，用到它的脚本要换成新的。继续？'))return;
+  api('/api/v2/apikeys','POST',{action:'regen',id:d.id}).then(function(r){
+   S.api=r;toast('已重发');renderSetting();tokenModal(r.token||'')
+  }).catch(function(e){toast(e.message)});return}
  if(name==='keytoggle'){api('/api/v2/apikeys','POST',{action:'toggle',id:d.id}).then(function(r){S.api=r;toast('已切换');renderSetting()}).catch(function(e){toast(e.message)});return}
  if(name==='keydel'){if(!confirm('删除这把 API Key？用它的脚本会立刻失效。'))return;
   api('/api/v2/apikeys','POST',{action:'remove',id:d.id}).then(function(r){S.api=r;toast('已删除');renderSetting()}).catch(function(e){toast(e.message)});return}

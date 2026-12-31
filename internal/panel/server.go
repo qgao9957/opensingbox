@@ -171,8 +171,8 @@ func (sv *Server) authByKey(w http.ResponseWriter, r *http.Request, next http.Ha
 		if !store.KeyCan(k.Group, scope) {
 			denied = "需要 " + scope + " 作用域"
 		}
-	case mod == "apikey" && r.Method != http.MethodGet:
-		// 密钥管理接口始终拒绝 Key 调用，防止一把 Key 给自己提权
+	case mod == "apikey":
+		// 密钥管理接口（含列表、回显、重发）始终拒绝 Key 调用，防止一把 Key 给自己提权或看别人的明文
 		denied = "API 密钥管理接口不允许用 Key 调用"
 	case r.Method == http.MethodGet || r.Method == http.MethodHead:
 		if !k.CanRead(mod) {

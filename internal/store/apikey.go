@@ -2,12 +2,17 @@ package store
 
 // 面板 API Key：给脚本、外部工具（比如自建的监控、批量切换出口）用的访问凭证。
 //
-// 只存 token 的 sha256，明文只在创建的那一刻返回一次；文件里存前缀方便你在列表里
-// 认出是哪一把。权限按「权限组」划分，组决定这把 key 能读、能操作还是能改配置。
+// 校验只依赖 token 的 sha256（Hash）；为了能在面板里「随时查看」，
+// 另外用 data/apikey.key 里的随机密钥做 AES-GCM 加密存一份（Enc）。
+// 密钥文件权限 0600，删掉它只会让已存密钥无法查看，不影响鉴权。
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -89,6 +94,7 @@ type APIKey struct {
 	Name     string `json:"name"`
 	Group    string `json:"group"`
 	Hash     string `json:"hash"`
+	Enc      string `json:"enc,omitempty"` // AES-GCM 加密后的明文，供面板随时回显
 	Prefix   string `json:"prefix"`
 	Created  string `json:"created"`
 	LastUsed string `json:"last_used,omitempty"`
@@ -234,6 +240,9 @@ func NewAPIKey(name, group string, days int, read, write []string) (APIKeyStore,
 			}
 		}
 	}
+	if enc, err := SealToken(token); err == nil {
+		k.Enc = enc
+	}
 	if days > 0 {
 		k.ExpireAt = now.AddDate(0, 0, days).Format("2006-01-02 15:04:05")
 	}
@@ -270,6 +279,16 @@ func (ks *APIKeyStore) Toggle(id string) (APIKey, bool) {
 	return APIKey{}, false
 }
 
+// HasID 报告这把 Key 是否存在。
+func (ks APIKeyStore) HasID(id string) bool {
+	for _, k := range ks.Keys {
+		if k.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // Verify 用明文 token 找对应的密钥：哈希要对得上、要启用、没过期。
 func (ks APIKeyStore) Verify(token string) (APIKey, bool) {
 	token = strings.TrimSpace(token)
@@ -299,4 +318,107 @@ func (ks *APIKeyStore) Touch(id string) {
 			return
 		}
 	}
+}
+
+// ---------- 明文回显：AES-GCM + 本地密钥文件 ----------
+
+// apiKeyFile 返回存放加解密密钥的文件路径。
+func apiKeySecretPath() string { return filepath.Join(DataDir(), "apikey.key") }
+
+// apiKeySecret 读出（必要时生成）32 字节本地密钥。
+func apiKeySecret() ([]byte, error) {
+	path := apiKeySecretPath()
+	if b, err := os.ReadFile(path); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(DataDir(), 0o755); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, buf, 0o600); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+// SealToken 用本地密钥把明文 Key 加密成可存的字符串。
+func SealToken(token string) (string, error) {
+	key, err := apiKeySecret()
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	out := gcm.Seal(nonce, nonce, []byte(token), nil)
+	return base64.RawURLEncoding.EncodeToString(out), nil
+}
+
+// OpenToken 解开 SealToken 存下的密文。
+func OpenToken(enc string) (string, error) {
+	if strings.TrimSpace(enc) == "" {
+		return "", errors.New("这把 Key 是旧版本建的，没存可回显的副本")
+	}
+	key, err := apiKeySecret()
+	if err != nil {
+		return "", err
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(enc)
+	if err != nil {
+		return "", errors.New("密钥数据损坏")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(raw) < gcm.NonceSize() {
+		return "", errors.New("密钥数据损坏")
+	}
+	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], nil)
+	if err != nil {
+		return "", errors.New("解不开：data/apikey.key 可能被换过，重新生成一把即可")
+	}
+	return string(plain), nil
+}
+
+// RevealKey 返回某把 Key 的明文（没有副本时返回错误）。
+func (ks APIKeyStore) RevealKey(id string) (string, error) {
+	for _, k := range ks.Keys {
+		if k.ID == id {
+			return OpenToken(k.Enc)
+		}
+	}
+	return "", errors.New("找不到这把 Key")
+}
+
+// RegenKey 换一把新 token（旧 token 立刻失效），返回新明文。
+func (ks *APIKeyStore) RegenKey(id string) (string, error) {
+	token := "obx_" + randHex(16)
+	for i := range ks.Keys {
+		if ks.Keys[i].ID != id {
+			continue
+		}
+		ks.Keys[i].Hash = HashToken(token)
+		ks.Keys[i].Prefix = token[:12]
+		ks.Keys[i].Enc, _ = SealToken(token)
+		ks.Keys[i].Uses = 0
+		return token, nil
+	}
+	return "", errors.New("找不到这把 Key")
 }
