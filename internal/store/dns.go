@@ -139,6 +139,7 @@ type DNS struct {
 	FakeIP     bool            `json:"fake_ip"`   // 启用 FakeIP
 	FakeCIDR   string          `json:"fake_cidr"` // FakeIP 网段
 	Listen53   bool            `json:"listen_53"` // 额外监听 53
+	Capture    bool            `json:"capture"`   // 面板接管 DNS 端口，记录解析流水
 	Port       int             `json:"port"`      // 面板侧 DNS 端口（默认 7853）
 	DirUps     []DNSUp         `json:"dir_ups"`
 	ProxyUps   []DNSUp         `json:"proxy_ups"`
@@ -163,12 +164,16 @@ func DefaultDNS() DNS {
 		FakeIP:     true,
 		FakeCIDR:   "198.18.0.0/16",
 		Port:       7853,
+		Capture:    true,
 		DirUps:     []DNSUp{{Proto: "udp", Addr: "223.5.5.5"}},
 		ProxyUps:   []DNSUp{{Proto: "doh", Addr: "https://1.1.1.1/dns-query"}},
 		FilterDays: 1,
 		FilterTime: "04:00",
 	}
 }
+
+// CorePort 是内核自身监听 DNS 的端口（面板中继把它挡在后面）。
+func (d DNS) CorePort() int { return d.Port + 100 }
 
 // Normalize 补齐缺省值、丢掉非法条目，并把老字段迁移成上游列表。
 func (d *DNS) Normalize() {

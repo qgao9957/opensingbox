@@ -9,7 +9,7 @@ import (
 func TestNewAPIKey(t *testing.T) {
 	t.Setenv("OPENSINGBOX_ROOT", t.TempDir())
 
-	_, k, token, err := NewAPIKey("HA 自动化", "ops", 0)
+	_, k, token, err := NewAPIKey("HA 自动化", "ops", 0, nil, nil)
 	if err != nil {
 		t.Fatalf("创建失败：%v", err)
 	}
@@ -36,11 +36,11 @@ func TestNewAPIKey(t *testing.T) {
 	}
 
 	// 名字重复要报错
-	if _, _, _, err := NewAPIKey("HA 自动化", "read", 0); err == nil {
+	if _, _, _, err := NewAPIKey("HA 自动化", "read", 0, nil, nil); err == nil {
 		t.Fatal("重名应该报错")
 	}
 	// 空名字要报错
-	if _, _, _, err := NewAPIKey("   ", "read", 0); err == nil {
+	if _, _, _, err := NewAPIKey("   ", "read", 0, nil, nil); err == nil {
 		t.Fatal("空名字应该报错")
 	}
 
@@ -93,7 +93,7 @@ func TestAPIKeyGroupAndExpire(t *testing.T) {
 	}
 
 	// 1 天有效期：现在能用，过了到期时间就不能用
-	_, _, token, err := NewAPIKey("临时", "read", 1)
+	_, _, token, err := NewAPIKey("临时", "read", 1, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

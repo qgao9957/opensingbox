@@ -68,6 +68,7 @@ main{flex:1;min-width:0;padding:14px 16px 80px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--rad);padding:13px}
 .card h3{margin:0 0 10px;font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden}
 .card h3 .r{margin-left:auto;font-weight:400;font-size:11.5px;color:var(--mut);display:flex;gap:8px;align-items:center;flex:0 0 auto}
+.tablewrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .grid{display:grid;gap:12px}
 .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -87,7 +88,7 @@ main{flex:1;min-width:0;padding:14px 16px 80px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card2);color:var(--txt)}
 .chip b{font-weight:600;color:var(--mut)}
-@media (max-width:640px){.chips{gap:5px}.chip{font-size:11.5px;padding:3px 8px}.mhide{display:none!important}}
+@media (max-width:640px){#modal .tablewrap{max-height:24vh!important}.chips{gap:5px}.chip{font-size:11.5px;padding:3px 8px}.mhide{display:none!important}}
 .row .sub{font-size:11.5px;color:var(--mut)}
 .row .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 select,input,button,textarea{font-family:inherit;font-size:12.5px}
@@ -1218,6 +1219,18 @@ function dnsD(){return (S.dns&&S.dns.dns)||{}}
 function loadV2DNS(){
  api('/api/v2/dns').then(function(d){S.dns=d;if(S.page==='setting'&&S.tab.set==='dns')renderSetting()}).catch(function(e){toast(e.message)});
 }
+function dnsqLoad(rerender){
+ var q=encodeURIComponent(S.dnsqQ||''),f=encodeURIComponent(S.dnsqMode||''),pg=S.dnsqPage||1;
+ api('/api/v2/dns/queries?q='+q+'&filter='+f+'&page='+pg+'&size=10').then(function(r){
+  S.dnsq=r;S.dnsqAt=Date.now();
+  if(rerender!==false&&S.page==='setting'&&S.tab.set==='dns')renderSetting();
+ }).catch(function(e){S.dnsqAt=Date.now();if(rerender)toast(e.message)});
+}
+function dnsqSearch(){
+ var qi=$('dnsQ'),fi=$('dnsQf');
+ S.dnsqQ=qi?qi.value.trim():'';S.dnsqMode=fi?fi.value:'';S.dnsqPage=1;dnsqLoad(true);
+}
+function dnsqPage(p){S.dnsqPage=Number(p||1);dnsqLoad(true)}
 function dnsSave(patch,apply,cb){
  var d=JSON.parse(JSON.stringify(dnsD()||{}));
  Object.keys(patch||{}).forEach(function(k){d[k]=patch[k]});
@@ -1337,13 +1350,33 @@ function dnsPage(){
  }
  h+='</div>';
 
- /* 解析查询 */
- h+='<div class="card"><h3>域名解析查询<span class="r"><button class="sm" data-act="dnsqrefresh">刷新</button></span></h3>'
-  +'<div class="flex"><input id="dnsQ" type="text" placeholder="搜索域名" style="flex:1;min-width:160px">'
-  +'<select id="dnsQf" style="min-width:120px"><option>全部结果</option><option>已拦截</option><option>已重写</option><option>FakeIP</option></select></div>'
-  +'<div class="empty" style="margin-top:10px">当前内核日志不输出逐条解析流水（info 级别只记连接），这里暂无记录。'
-  +'要看完整流水，可在内核配置里把日志级别调到 debug。</div>'
-  +'<div class="mini" style="margin-top:6px">最近 24 小时最多 20000 条 · 每页 10 行的表格在接入流水源后启用</div></div>';
+ /* 解析查询：面板自己当 DNS 中继，流水只在内存里留 3 分钟 */
+ var dq=S.dnsq||{items:[],total:0,page:1,pages:1,size:10,window:'3 分钟',cap:2000,relay:{}};
+ if(!S.dnsqAt||Date.now()-S.dnsqAt>3000)dnsqLoad(!S.dnsq);
+ var rl=dq.relay||{},fq=S.dnsqQ||'';
+ h+='<div class="card"><h3>域名解析查询<span class="r"><span class="badge'+(rl.on?' g':' y')+'">'+(rl.on?'采集中':'未采集')+'</span><button class="sm" data-act="dnsqrefresh">刷新</button></span></h3>'
+  +'<div class="mini">面板接管 DNS 端口后转发给内核，顺手记一条流水：只留最近 '+esc(dq.window||'3 分钟')+'、最多 '+esc(dq.cap||2000)+' 条，全在内存里，不写日志文件。</div>'
+  +(rl.error?'<div class="mini" style="color:var(--warn)">中继提示：'+esc(rl.error)+'</div>':'')
+  +'<div class="flex" style="margin-top:10px"><input id="dnsQ" type="text" placeholder="搜索域名 / IP / 终端" value="'+esc(fq)+'" style="flex:1;min-width:150px" onkeydown="if(event.key===\'Enter\')dnsqSearch()">'
+  +'<select id="dnsQf" style="min-width:110px">'
+  +[['','全部结果'],['blocked','已拦截'],['fakeip','FakeIP'],['rewrite','已重写']].map(function(o){return '<option value="'+o[0]+'"'+((S.dnsqMode||'')===o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')
+  +'</select><button class="sm" data-act="dnsqrefresh">查询</button></div>'
+  +'<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>时间</th><th>域名</th><th class="mhide">类型</th><th>结果</th><th class="mhide">终端</th><th class="mhide">命中</th><th class="r mhide">耗时</th></tr></thead><tbody>';
+ (dq.items||[]).forEach(function(q){
+  h+='<tr><td class="mini mono">'+esc((q.at||'').slice(11))+'</td>'
+   +'<td class="mono" style="font-size:12px;word-break:break-all">'+esc(q.domain||'—')+'</td>'
+   +'<td class="mini mhide">'+esc(q.type||'')+'</td>'
+   +'<td class="mini" style="word-break:break-all">'+esc(q.result||'')+(q.blocked?' <span class="badge y">拦截</span>':'')+'</td>'
+   +'<td class="mini mhide">'+esc(q.term||q.client||'—')+(q.term?'<div class="mini">'+esc(q.client||'')+'</div>':'')+'</td>'
+   +'<td class="mini mhide">'+(q.hit?'<span class="badge">'+esc(q.hit)+'</span>':'—')+'</td>'
+   +'<td class="r mini mhide">'+esc(q.ms||0)+' ms</td></tr>';
+ });
+ if(!(dq.items||[]).length)h+='<tr><td colspan="7" class="empty">'+(rl.on?'最近 '+esc(dq.window||'3 分钟')+'还没有解析记录':'采集未开启：勾上「DNS 劫持」并保存一次即可开始')+'</td></tr>';
+ h+='</tbody></table></div>'
+  +'<div class="flex" style="margin-top:10px;align-items:center"><span class="mini">共 '+esc(dq.total||0)+' 条</span><span style="flex:1"></span>'
+  +'<button class="sm" data-act="dnsqpage" data-p="'+Math.max(1,(dq.page||1)-1)+'">上一页</button>'
+  +'<span class="mini">'+esc(dq.page||1)+' / '+esc(dq.pages||1)+'</span>'
+  +'<button class="sm" data-act="dnsqpage" data-p="'+Math.min((dq.pages||1),(dq.page||1)+1)+'">下一页</button></div></div>';
  return h;
 }
 function dnsUpModal(side,i){
@@ -1659,57 +1692,8 @@ function renderSetting(){
   });
   html+='<div class="flex" style="margin-top:10px"><button class="sm" data-act="siteadd">+ 添加站点</button><span class="mini">站点名只影响显示；直连站点用于判断「本地网络是否正常」。</span></div>'
    +'</div>';
- } else if(tab==='api'){
-  loadV2();
-  if(!S.api||!S.audit)loadAPI();
-  var u=v2ui(), kk=(S.api&&S.api.keys)||[], gg=(S.api&&S.api.groups)||[];
-  var au=S.audit||{items:[],total:0,page:1,pages:1,types:[],groups:[]};
-  var tlab={}; (au.types||[]).forEach(function(t){tlab[t.value]=t.label});
-
-  html+='<div class="card" style="margin-bottom:12px"><h3>权限组<span class="r">'+esc((S.api&&S.api.total)||0)+' 把 Key · '+esc((S.api&&S.api.active)||0)+' 把在用</span></h3>';
-  gg.forEach(function(g){
-   html+='<div class="row"><div><div class="name">'+esc(g.label)+' <span class="badge">'+esc(g.name)+'</span> <span class="badge">'+esc(g.keys)+' 把</span></div><div class="sub">'+esc(g.desc)+'</div></div>'
-    +'<div class="right mini">'+esc((g.scopes||[]).join(' · '))+'</div></div>';
-  });
-  html+='</div>';
-
-  html+='<div class="card" style="margin-bottom:12px"><h3>API Key<span class="r"><button class="pri sm" data-act="keynew">新建 Key</button></span></h3>';
-  if(!kk.length){
-   html+='<div class="empty">暂无 API Key</div><div class="mini" style="margin-top:8px">创建后可以用 <span class="mono">X-API-Key</span> 头调用面板接口，例如 <span class="mono">curl -H "X-API-Key: obx_…" http://面板地址/api/status</span>；也可以直接拼 <span class="mono">?key=obx_…</span>。</div>';
-  } else {
-   html+='<table><thead><tr><th>名称</th><th>权限组</th><th>密钥</th><th>创建</th><th>最近使用</th><th class="r">次数</th><th class="r">状态</th><th class="r"></th></tr></thead><tbody>';
-   kk.forEach(function(k){
-    html+='<tr><td><b>'+esc(k.name)+'</b></td><td class="mini">'+esc(k.group_label)+'</td><td class="mono mini">'+esc(k.prefix)+'…</td>'
-     +'<td class="mini">'+esc(k.created)+'</td><td class="mini">'+esc(k.last_used||'—')+'</td><td class="r mini">'+esc(k.uses||0)+'</td>'
-     +'<td class="r">'+(k.expired?'<span class="badge y">已过期</span>':(k.enabled?'<span class="badge g">启用</span>':'<span class="badge y">已停用</span>'))+'</td>'
-     +'<td class="r"><button class="sm" data-act="keytoggle" data-id="'+esc(k.id)+'">'+(k.enabled?'停用':'启用')+'</button>'
-     +'<button class="sm" data-act="keydel" data-id="'+esc(k.id)+'" data-name="'+esc(k.name)+'">删除</button></td></tr>';
-   });
-   html+='</tbody></table>';
-  }
-  html+='</div>';
-
-  html+='<div class="card"><h3>操作审计<span class="r"><button class="pri sm" data-act="saveV2">保存开关</button></span></h3>'
-   +'<div class="row"><div><div class="name">持久化</div><div class="sub">关掉只留内存里最近 500 条，面板重启就清空；开着写入 data/audit.jsonl。</div></div><div class="right">'+v2swInv('audit_off',!u.audit_off)+'</div></div>'
-   +'<div class="row"><div><div class="name">拒绝遥测</div><div class="sub">不再自动联网检查版本，只保留手动「检查更新」；日志、诊断包不受影响。</div></div><div class="right">'+v2sw('deny_telemetry',u.deny_telemetry)+'</div></div>'
-   +'<div class="hr"></div>'
-   +'<div class="flex"><input id="aq" type="text" placeholder="搜索操作、对象、来源 IP" value="'+esc(S.apiQ||'')+'" style="flex:1;min-width:180px">'
-   +'<select onchange="setAudit(\'type\',this.value)"><option value="">全部事件类型</option>'
-   +(au.types||[]).map(function(t){return '<option value="'+esc(t.value)+'"'+(S.apiType===t.value?' selected':'')+'>'+esc(t.label)+'</option>'}).join('')+'</select>'
-   +'<select onchange="setAudit(\'group\',this.value)"><option value="">全部权限组</option>'
-   +(au.groups||[]).map(function(g){return '<option value="'+esc(g.name)+'"'+(S.apiGroup===g.name?' selected':'')+'>'+esc(g.label)+'</option>'}).join('')+'</select>'
-   +'<button class="sm" data-act="auditsearch">搜索</button><button class="sm" data-act="auditrefresh">刷新</button></div>'
-   +'<div class="mini" style="margin-top:8px">共 '+esc(au.total||0)+' 条 · 第 '+esc(au.page||1)+'/'+esc(au.pages||1)+' 页 · 每页 '+esc(au.size||10)+' 条 · 审计'+(au.persist?'已持久化':'只在内存')+'</div>'
-   +'<table style="margin-top:8px"><thead><tr><th>时间</th><th>来源</th><th>权限组</th><th>类型</th><th>操作</th><th>IP</th><th class="r">结果</th></tr></thead><tbody>';
-  (au.items||[]).forEach(function(e){
-   html+='<tr><td class="mini mono">'+esc(e.at)+'</td><td class="mini">'+esc(e.actor)+'</td><td class="mini">'+esc(e.group||'—')+'</td>'
-    +'<td class="mini">'+esc(tlab[e.type]||e.type)+'</td><td class="mini">'+esc(e.action+(e.target?('：'+e.target):''))+'</td>'
-    +'<td class="mini mono">'+esc(e.ip||'—')+'</td><td class="r">'+(e.result==='ok'?'<span class="badge g">成功</span>':'<span class="badge y">失败</span>')+'</td></tr>';
-  });
-  if(!(au.items||[]).length)html+='<tr><td colspan="7" class="empty">还没有审计记录</td></tr>';
-  html+='</tbody></table>'
-   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="auditpage" data-p="'+Math.max(1,(au.page||1)-1)+'">上一页</button>'
-   +'<button class="sm" data-act="auditpage" data-p="'+Math.min((au.pages||1),(au.page||1)+1)+'">下一页</button></div></div>';
+} else if(tab==='api'){
+  html+=apiPage();
  } else {
   loadV2(); loadUpd();
   var u=v2ui(), geo=(S.v2&&S.v2.geo)||{}, cores=(S.v2&&S.v2.cores)||[], plat=(S.v2&&S.v2.uname)||'';
@@ -1866,6 +1850,206 @@ function shareDevices(){
   h+='</tbody></table>';
   box.innerHTML=h;
  }).catch(function(e){var box=$('shDevBox');if(box)box.textContent=e.message});
+}
+/* ---------------- 设置 → API（复刻 Open-Box：权限组 / 密钥 / 审计） ---------------- */
+var KM={group:'custom',read:[],write:[],days:0,preset:''};
+function apiMods(){return ((S.api&&S.api.modules)||[])}
+function apiGroups(){return ((S.api&&S.api.groups)||[])}
+function apiPage(){
+ loadV2();
+ if(!S.api||!S.audit)loadAPI();
+ var kk=(S.api&&S.api.keys)||[], mods=apiMods(), gg=apiGroups();
+ var au=S.audit||{items:[],total:0,page:1,pages:1,types:[],groups:[]};
+ var tlab={}; (au.types||[]).forEach(function(t){tlab[t.value]=t.label});
+ var h='';
+
+ /* 权限组 */
+ h+='<div class="card" style="margin-bottom:12px"><h3>权限组<span class="r"><button class="pri sm" data-act="grpnew">+</button></span></h3>'
+  +'<div class="mini">预设可复用的模块权限模板，创建 API Key 时可直接快捷套用。</div>';
+ if(!gg.length){h+='<div class="empty" style="margin-top:10px">还没有权限组</div>'}
+ gg.forEach(function(g){
+  h+='<div class="row"><div><div class="name">'+esc(g.label)+' <span class="badge">'+esc(g.name)+'</span> <span class="badge">'+esc(g.keys||0)+' 把</span>'
+   +(g.custom?' <span class="badge y">自建</span>':'')+'</div><div class="sub">'+esc(g.desc||'未填写说明')+'</div></div>'
+   +'<div class="right" style="white-space:nowrap">'
+   +(g.custom?'<button class="sm" data-act="grpdel" data-id="'+esc(g.name)+'" data-label="'+esc(g.label)+'">删除</button>':'')
+   +'<button class="sm" data-act="keynew" data-group="'+esc(g.name)+'">用这套建 Key</button></div></div>';
+ });
+ h+='</div>';
+
+ /* API Key */
+ h+='<div class="card" style="margin-bottom:12px"><h3>API Key<span class="r"><span class="mini">'+(S.api&&S.api.active||0)+' / '+(S.api&&S.api.total||0)+' 在用</span><button class="pri sm" data-act="keynew">+ 创建密钥</button></span></h3>';
+ if(!kk.length){
+  h+='<div style="text-align:center;padding:26px 10px">'
+   +'<div style="font-size:26px;color:var(--mut)">🔑</div>'
+   +'<div class="mini" style="margin-top:8px">暂无 API Key，点击右上角 + 创建密钥。</div>'
+   +'<div style="margin-top:12px"><button class="pri" data-act="keynew">+ 创建 API Key</button></div></div>';
+ } else {
+  h+='<table><thead><tr><th>名称</th><th class="mhide">权限</th><th class="mhide">密钥</th><th class="mhide">有效期</th><th class="mhide">最近使用</th><th class="r mhide">次数</th><th class="r">状态</th><th class="r"></th></tr></thead><tbody>';
+  kk.forEach(function(k){
+   var perm=(k.read_labels||[]).length?('读 '+(k.read_labels||[]).length+' · 写 '+(k.write_labels||[]).length):esc(k.group_label);
+   h+='<tr><td><b>'+esc(k.name)+'</b><div class="mini">'+esc(k.group_label)+'</div></td>'
+    +'<td class="mini mhide">'+perm+'</td>'
+    +'<td class="mono mini mhide">'+esc(k.prefix)+'…</td>'
+    +'<td class="mini mhide">'+esc(k.expire_at||'永不过期')+'</td>'
+    +'<td class="mini mhide">'+esc(k.last_used||'—')+'</td>'
+    +'<td class="r mini mhide">'+esc(k.uses||0)+'</td>'
+    +'<td class="r">'+(k.expired?'<span class="badge y">已过期</span>':(k.enabled?'<span class="badge g">启用</span>':'<span class="badge y">已停用</span>'))+'</td>'
+    +'<td class="r" style="white-space:nowrap"><button class="sm" data-act="keytoggle" data-id="'+esc(k.id)+'">'+(k.enabled?'停用':'启用')+'</button>'
+    +'<button class="sm" data-act="keydel" data-id="'+esc(k.id)+'" data-name="'+esc(k.name)+'">删除</button></td></tr>';
+  });
+  h+='</tbody></table>';
+ }
+ h+='</div>';
+
+ /* 给智能体用 */
+ var base=location.origin;
+ h+='<div class="card" style="margin-bottom:12px"><h3>接入智能体<span class="r"><button class="sm" data-act="agenthelp">查看能力清单</button></span></h3>'
+  +'<div class="mini">这把 Key 可以直接交给豆包、千问、WordBuy 这类智能体或自建脚本，让它们读状态、切出口、改分流、查 DNS 流水。'
+  +'把下面的 <span class="mono">$KEY</span> 换成创建时拿到的密钥即可。</div>'
+  +'<div class="mono" style="margin-top:10px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:12px;white-space:pre-wrap;word-break:break-all">'
+  +esc('# 接口地址（智能体里填这个作为 base_url）\n'+base+'\n\n# 鉴权：X-API-Key 或 Authorization: Bearer 都行\ncurl -H "X-API-Key: $KEY" '+base+'/api/status\n\n# 切换默认出口\ncurl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \\\n  -d \'{"tag":"节点名"}\' '+base+'/api/nodes/select\n\n# 看最近的 DNS 解析流水\ncurl -H "X-API-Key: $KEY" "'+base+'/api/v2/dns/queries?q=&page=1"\n\n# 自描述接口：告诉智能体自己能用哪些接口\ncurl -H "X-API-Key: $KEY" '+base+'/api/v2/agent/help')
+  +'</div>'
+  +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="apicopy" data-v="'+esc(base)+'">复制接口地址</button>'
+  +'<button class="sm" data-act="agenthelp">打开能力清单</button></div></div>';
+
+ /* 操作审计 */
+ h+='<div class="card"><h3>操作审计<span class="r">'
+  +'<button class="sm'+(S.apiType===undefined?'':'')+'" data-act="auditrefresh">刷新</button></span></h3>'
+  +'<div class="mini">持久化审计保留最近 300 条记录，且不含完整密钥明文；只读访问按需记录。</div>'
+  +'<div class="flex" style="margin-top:10px"><input id="aq" type="text" placeholder="搜索路径、密钥、IP 或详情" value="'+esc(S.apiQ||'')+'" style="flex:1;min-width:170px">'
+  +'<select onchange="setAudit(\'group\',this.value)"><option value="">全部权限组</option>'
+  +(au.groups||[]).map(function(g){return '<option value="'+esc(g.name)+'"'+(S.apiGroup===g.name?' selected':'')+'>'+esc(g.label)+'</option>'}).join('')+'</select>'
+  +'<select onchange="setAudit(\'type\',this.value)"><option value="">全部事件类型</option>'
+  +(au.types||[]).map(function(t){return '<option value="'+esc(t.value)+'"'+(S.apiType===t.value?' selected':'')+'>'+esc(t.label)+'</option>'}).join('')+'</select>'
+  +'<button class="sm" data-act="auditsearch">搜索</button></div>'
+  +'<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>时间</th><th>事件</th><th>密钥 / 权限组</th><th class="mhide">目标接口 / 详情</th><th class="mhide">来源 IP</th></tr></thead><tbody>';
+ (au.items||[]).forEach(function(e){
+  h+='<tr><td class="mini mono">'+esc(e.at)+'</td>'
+   +'<td class="mini">'+esc(tlab[e.type]||e.type)+'</td>'
+   +'<td class="mini">'+esc(e.actor)+(e.group?(' <span class="badge">'+esc(e.group)+'</span>'):'')+'</td>'
+   +'<td class="mini mhide">'+esc(e.action+(e.target?('：'+e.target):''))+(e.result==='ok'?'':' <span class="badge y">失败</span>')+'</td>'
+   +'<td class="mini mono mhide">'+esc(e.ip||'—')+'</td></tr>';
+ });
+ if(!(au.items||[]).length)h+='<tr><td colspan="5" class="empty">暂无符合条件的操作审计记录</td></tr>';
+ h+='</tbody></table></div>'
+  +'<div class="flex" style="margin-top:10px;align-items:center"><span class="mini">共 '+esc(au.total||0)+' 条</span>'
+  +'<span class="spacer" style="flex:1"></span>'
+  +'<select onchange="setAudit(\'size\',this.value)"><option value="10"'+(au.size===10?' selected':'')+'>10 行/页</option><option value="20"'+(au.size===20?' selected':'')+'>20 行/页</option><option value="50"'+(au.size===50?' selected':'')+'>50 行/页</option></select>'
+  +'<button class="sm" data-act="auditpage" data-p="'+Math.max(1,(au.page||1)-1)+'">上一页</button>'
+  +'<span class="mini">'+esc(au.page||1)+' / '+esc(au.pages||1)+'</span>'
+  +'<button class="sm" data-act="auditpage" data-p="'+Math.min((au.pages||1),(au.page||1)+1)+'">下一页</button></div></div>';
+ return h;
+}
+function keyModal(group){
+ var mods=apiMods(), gg=apiGroups();
+ KM={group:group||'custom',read:[],write:[],days:0,preset:group||''};
+ if(group&&group!=='custom'){
+  var g=gg.filter(function(x){return x.name===group})[0]||{};
+  if(g.modules){KM.read=(g.modules.read||[]).slice();KM.write=(g.modules.write||[]).slice()}
+  else{ // 内置三档：按作用域展开成模块
+   apiMods().forEach(function(m){
+    if(g.name==='read'){KM.read.push(m.key)}
+    if(g.name==='ops'){KM.read.push(m.key);if(m.key!=='apikey')KM.write.push(m.key)}
+    if(g.name==='admin'){KM.read.push(m.key)}
+   });
+  }
+ }
+ keyModalPaint();
+}
+function keyModalPaint(){
+ var mods=apiMods(),gg=apiGroups();
+ var ropts='<option value="custom">自定义</option>'+gg.map(function(g){return '<option value="'+esc(g.name)+'"'+(KM.group===g.name?' selected':'')+'>'+esc(g.label)+'</option>'}).join('');
+ var h='<h3>创建 API Key<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="grid g2" style="gap:10px"><div><div class="sect">密钥名称</div><input id="kname" type="text" placeholder="例如 监控看板 或 AI 排障助手" style="width:100%"></div>'
+  +'<div><div class="sect">权限预设</div><select id="kpreset" onchange="kmPreset(this.value)" style="width:100%">'+ropts+'</select></div></div>'
+  +'<div class="flex" style="margin-top:10px"><b style="font-size:12.5px">读权限 ('+KM.read.length+'/'+mods.length+')</b>'
+  +'<button class="sm" data-act="kmall" data-m="read" data-v="1">全选</button><button class="sm" data-act="kmall" data-m="read" data-v="0">反选</button><button class="sm" data-act="kmall" data-m="read" data-v="-1">不选</button>'
+  +'<span class="spacer" style="flex:1"></span>'
+  +'<b style="font-size:12.5px">写权限 ('+KM.write.length+'/'+mods.filter(function(m){return m.write}).length+')</b>'
+  +'<button class="sm" data-act="kmall" data-m="write" data-v="1">全选</button><button class="sm" data-act="kmall" data-m="write" data-v="0">反选</button><button class="sm" data-act="kmall" data-m="write" data-v="-1">不选</button></div>'
+  +'<div class="tablewrap" style="margin-top:8px;max-height:46vh;overflow:auto"><table><thead><tr><th>模块</th><th class="r">读</th><th class="r">写</th></tr></thead><tbody>';
+ var sec='';
+ mods.forEach(function(m){
+  if(m.sec!==sec){sec=m.sec;h+='<tr><td colspan="3" class="mini" style="background:var(--card2)">'+(sec==='front'?'前台':'设置')+'</td></tr>'}
+  h+='<tr><td><b style="font-size:12.5px">'+esc(m.label)+'</b><div class="mini">'+esc(m.desc)+'</div></td>'
+   +'<td class="r"><input type="checkbox" data-kread="'+m.key+'"'+(KM.read.indexOf(m.key)>=0?' checked':'')+' onchange="kmPick(\'read\',\''+m.key+'\',this.checked)"></td>'
+   +'<td class="r">'+(m.write?'<input type="checkbox" data-kwrite="'+m.key+'"'+(KM.write.indexOf(m.key)>=0?' checked':'')+' onchange="kmPick(\'write\',\''+m.key+'\',this.checked)">':'<span class="mini">—</span>')+'</td></tr>';
+ });
+ h+='</tbody></table></div>'
+  +'<div class="mini" style="margin-top:8px">勾选写权限会自动勾上对应模块的读权限；API 密钥管理接口始终拒绝 Key 访问。</div>'
+  +'<div class="sect">有效期</div><div class="flex">'
+  +[['30','30 天'],['90','90 天'],['365','365 天'],['0','永不过期']].map(function(d){
+    return '<button class="sm'+(KM.days===Number(d[0])?' pri':'')+'" data-act="kmdays" data-d="'+d[0]+'">'+d[1]+'</button>';
+   }).join('')+'</div>'
+  +'<div class="flex" style="margin-top:14px"><span class="mini">生成后可在列表点击小眼睛随时查看或复制</span><span class="spacer" style="flex:1"></span>'
+  +'<button data-act="closemodal">取消</button><button class="pri" data-act="keycreate">生成密钥</button></div>';
+ openModal(h);
+}
+function kmPreset(v){
+ KM.group=v;
+ var g=apiGroups().filter(function(x){return x.name===v})[0]||{};
+ if(v==='custom'){KM.read=[];KM.write=[]}
+ else if(g.modules){KM.read=(g.modules.read||[]).slice();KM.write=(g.modules.write||[]).slice()}
+ else{
+  KM.read=[];KM.write=[];
+  apiMods().forEach(function(m){
+   if(v==='read'){KM.read.push(m.key)}
+   if(v==='ops'){KM.read.push(m.key);if(m.key!=='apikey'&&m.write)KM.write.push(m.key)}
+   if(v==='admin'){KM.read.push(m.key)}
+  });
+ }
+ var nm=$('kname')?$('kname').value:'';
+ keyModalPaint();
+ if($('kname'))$('kname').value=nm;
+}
+function kmPick(kind,key,on){
+ var arr=kind==='read'?KM.read:KM.write;
+ var i=arr.indexOf(key);
+ if(on&&i<0)arr.push(key);
+ if(!on&&i>=0)arr.splice(i,1);
+ if(kind==='write'){var r=KM.read.indexOf(key);if(on&&r<0)KM.read.push(key)}
+ var nm=$('kname')?$('kname').value:'';
+ keyModalPaint();
+ if($('kname'))$('kname').value=nm;
+}
+function kmAll(kind,mode){
+ var mods=apiMods(),arr=[];
+ mode=Number(mode);
+ if(mode===1){mods.forEach(function(m){if(kind==='write'&&!m.write)return;arr.push(m.key)})}
+ else if(mode===0){var cur=kind==='read'?KM.read:KM.write;mods.forEach(function(m){if(kind==='write'&&!m.write)return;if(cur.indexOf(m.key)<0)arr.push(m.key)})}
+ if(kind==='read'){KM.read=arr}else{KM.write=arr;arr.forEach(function(k){if(KM.read.indexOf(k)<0)KM.read.push(k)})}
+ var nm=$('kname')?$('kname').value:'';
+ keyModalPaint();
+ if($('kname'))$('kname').value=nm;
+}
+function grpModal(){
+ var mods=apiMods();
+ var h='<h3>新建权限组<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">名称</div><input id="gname" type="text" placeholder="例如 只读看板 / AI 排障" style="width:100%">'
+  +'<div class="sect">说明</div><input id="gdesc" type="text" placeholder="这个组给谁用、能干什么" style="width:100%">'
+  +'<div class="sect">包含模块（写权限自动带读）</div><div class="tablewrap" style="max-height:300px;overflow:auto"><table><thead><tr><th>模块</th><th class="r">读</th><th class="r">写</th></tr></thead><tbody>';
+ KM.read=[];KM.write=[];
+ mods.forEach(function(m){
+  h+='<tr><td class="mini"><b>'+esc(m.label)+'</b></td>'
+   +'<td class="r"><input type="checkbox" data-gread="'+m.key+'" onchange="kmPick(\'read\',\''+m.key+'\',this.checked)"></td>'
+   +'<td class="r">'+(m.write?'<input type="checkbox" data-gwrite="'+m.key+'" onchange="kmPick(\'write\',\''+m.key+'\',this.checked)">':'<span class="mini">—</span>')+'</td></tr>';
+ });
+ h+='</tbody></table></div><div class="flex" style="margin-top:14px"><span class="spacer" style="flex:1"></span>'
+  +'<button data-act="closemodal">取消</button><button class="pri" data-act="grpsave">保存</button></div>';
+ openModal(h);
+}
+function agentHelpModal(){
+ api('/api/v2/agent/help').then(function(d){
+  var rows=(d.endpoints||[]).map(function(e){
+   return '<tr><td class="mono mini">'+esc(e.method)+'</td><td class="mono mini" style="word-break:break-all">'+esc(e.path)+'</td>'
+    +'<td class="mini">'+esc(e.label)+'<div class="mini">'+esc(e.desc)+'</div></td><td class="mini">'+esc(e.module)+'</td></tr>';
+  }).join('');
+  var h='<h3>能力清单<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+   +'<div class="mini">把这页内容发给智能体，它就知道该怎么调：'+esc(d.auth||'')+'</div>'
+   +'<div class="tablewrap" style="max-height:52vh;overflow:auto;margin-top:10px"><table><thead><tr><th>方法</th><th>路径</th><th>说明</th><th>模块</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+   +'<div class="sect">示例</div><div class="mono mini" style="white-space:pre-wrap;word-break:break-all">'+esc((d.examples||[]).join('\n'))+'</div>';
+  openModal(h);
+ }).catch(function(e){toast('读取失败：'+e.message)});
 }
 /* ---------------- 设置 → API ---------------- */
 function loadAPI(){
@@ -2157,7 +2341,8 @@ function act(name,d,el){
  if(name==='dnsallowdel'){
   var dd11=dnsD(),al2=(dd11.allow||[]).slice();al2.splice(Number(d.i),1);
   dnsSave({allow:al2},true);return}
- if(name==='dnsqrefresh'){dnsAct({action:'query_log'},function(r){toast((r&&r.note)||'当前没有解析流水')});return}
+ if(name==='dnsqrefresh'){dnsqSearch();return}
+ if(name==='dnsqpage'){dnsqPage(d.p);return}
  if(name==='saveName'){api('/api/settings','PUT',{panel_name:$('pname').value.trim()}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='savePort'){api('/api/settings','PUT',{panel_port:Number($('pport').value)}).then(function(r){toast('端口已改，可能需要重启面板服务：'+(r&&r.message||''))}).catch(function(e){toast(e.message)});return}
  if(name==='savePwd'){api('/api/password','POST',{new:$('pwd').value}).then(function(){toast('密码已修改');$('pwd').value=''}).catch(function(e){toast(e.message)});return}
@@ -2254,17 +2439,31 @@ function act(name,d,el){
  if(name==='sharecopy'){shareCopy(d.v);return}
  if(name==='sharedev'){shareDevices();return}
  if(name==='closemodal'){closeModal();return}
- if(name==='keynew'){openKeyModal();return}
  if(name==='keycreate'){
-  var kn=$('kname'),kg=$('kgroup'),kd=$('kdays');
-  var nm=kn?kn.value.trim():'';
+  var kn=$('kname'),nm=kn?kn.value.trim():'';
   if(!nm){toast('先给这把 Key 起个名字');return}
-  toast('创建中…');
-  api('/api/v2/apikeys','POST',{action:'create',name:nm,group:kg?kg.value:'read',days:kd?Number(kd.value||0):0}).then(function(r){
+  if(!KM.read.length&&!KM.write.length){toast('至少勾一个模块权限');return}
+  toast('生成中…');
+  api('/api/v2/apikeys','POST',{action:'create',name:nm,group:KM.group,days:KM.days,read:KM.read,write:KM.write}).then(function(r){
    S.api=r;showToken(r.token||'');
    api('/api/v2/audit?page=1&size=10').then(function(a){S.audit=a;if(S.page==='setting'&&S.tab.set==='api')renderSetting()}).catch(function(){});
-  }).catch(function(e){toast('创建失败：'+e.message)});
+  }).catch(function(e){toast('生成失败：'+e.message)});
   return}
+ if(name==='keynew'){keyModal(d.group||'');return}
+ if(name==='kmdays'){KM.days=Number(d.d||0);var nm2=$('kname')?$('kname').value:'';keyModalPaint();if($('kname'))$('kname').value=nm2;return}
+ if(name==='kmall'){kmAll(d.m,d.v);return}
+ if(name==='grpnew'){grpModal();return}
+ if(name==='grpsave'){
+  var gn=$('gname'),gd=$('gdesc');
+  var lab=gn?gn.value.trim():'';
+  if(!lab){toast('先给权限组起个名字');return}
+  if(!KM.read.length&&!KM.write.length){toast('至少勾一个模块');return}
+  api('/api/v2/apikeys','POST',{action:'group_add',label:lab,desc_text:gd?gd.value.trim():'',read:KM.read,write:KM.write}).then(function(r){S.api=r;closeModal();toast('权限组已建');renderSetting()}).catch(function(e){toast('保存失败：'+e.message)});
+  return}
+ if(name==='grpdel'){if(!confirm('删除权限组「'+(d.label||'')+'」？'))return;
+  api('/api/v2/apikeys','POST',{action:'group_del',id:d.id}).then(function(r){S.api=r;toast('已删除');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='agenthelp'){agentHelpModal();return}
+ if(name==='apicopy'){shareCopy(d.v||'');return}
  if(name==='keycopy'){
   var tb=$('tokbox');if(!tb)return;
   var txt=tb.textContent||'';

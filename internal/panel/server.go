@@ -107,6 +107,8 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v2/audit", sv.auth(sv.handleAudit))
 	mux.HandleFunc("/api/v2/logs", sv.auth(sv.handleV2Logs))
 	mux.HandleFunc("/api/v2/dns", sv.auth(sv.handleV2DNS))
+	mux.HandleFunc("/api/v2/dns/queries", sv.auth(sv.handleDNSQueries))
+	mux.HandleFunc("/api/v2/agent/help", sv.auth(sv.handleAgentHelp))
 	mux.HandleFunc("/api/v2/dns/action", sv.auth(sv.handleV2DNSAction))
 	mux.HandleFunc("/api/v2/chain", sv.auth(sv.handleV2Chain))
 	mux.HandleFunc("/api/v2/share", sv.auth(sv.handleV2Share))
@@ -161,16 +163,36 @@ func (sv *Server) authByKey(w http.ResponseWriter, r *http.Request, next http.Ha
 		return
 	}
 	scope := scopeFor(r)
-	if !store.KeyCan(k.Group, scope) {
+	mod := moduleFor(r.URL.Path)
+	denied := ""
+	switch {
+	case mod == "":
+		// 没归到模块的接口按作用域粗判，避免漏网的路径被越权调用
+		if !store.KeyCan(k.Group, scope) {
+			denied = "需要 " + scope + " 作用域"
+		}
+	case mod == "apikey" && r.Method != http.MethodGet:
+		// 密钥管理接口始终拒绝 Key 调用，防止一把 Key 给自己提权
+		denied = "API 密钥管理接口不允许用 Key 调用"
+	case r.Method == http.MethodGet || r.Method == http.MethodHead:
+		if !k.CanRead(mod) {
+			denied = "没有「" + store.ModuleLabel(mod) + "」的读权限"
+		}
+	default:
+		if !k.CanWrite(mod) {
+			denied = "没有「" + store.ModuleLabel(mod) + "」的写权限"
+		}
+	}
+	if denied != "" {
 		store.AppendAudit(store.AuditEntry{
 			Actor:  "key:" + k.Name,
 			Group:  k.Group,
 			Type:   store.AuditAuth,
-			Action: r.Method + " " + r.URL.Path + "（权限不足，需要 " + scope + "）",
+			Action: r.Method + " " + r.URL.Path + "（" + denied + "）",
 			Result: "fail",
 			IP:     clientIP(r),
 		}, persist)
-		writeJSON(w, 403, map[string]any{"error": "这把 Key 的权限组（" + store.GroupBy(k.Group).Label + "）不允许这个操作"})
+		writeJSON(w, 403, map[string]any{"error": "这把 Key（" + k.Name + "）" + denied})
 		return
 	}
 	ks.Touch(k.ID)

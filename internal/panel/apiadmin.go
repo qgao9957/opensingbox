@@ -42,7 +42,53 @@ func apiToken(r *http.Request) string {
 	if v := strings.TrimSpace(r.Header.Get("X-API-Key")); v != "" {
 		return v
 	}
+	// 智能体 SDK 普遍用 Authorization: Bearer，这里一并认
+	if v := strings.TrimSpace(r.Header.Get("Authorization")); v != "" {
+		if i := strings.Index(strings.ToLower(v), "bearer "); i == 0 {
+			return strings.TrimSpace(v[7:])
+		}
+	}
 	return strings.TrimSpace(r.URL.Query().Get("key"))
+}
+
+// moduleFor 把接口路径映射到权限模块（勾选表里的一行）。
+func moduleFor(p string) string {
+	switch {
+	case strings.HasPrefix(p, "/api/v2/apikeys"),
+		strings.HasPrefix(p, "/api/v2/audit"),
+		strings.HasPrefix(p, "/api/v2/agent"):
+		return "apikey"
+	case strings.HasPrefix(p, "/api/v2/dns"):
+		return "dns"
+	case strings.HasPrefix(p, "/api/v2/chain"):
+		return "chain"
+	case strings.HasPrefix(p, "/api/v2/share"),
+		strings.HasPrefix(p, "/api/v2/subshare"):
+		return "share"
+	case strings.HasPrefix(p, "/api/subs"), strings.HasPrefix(p, "/sub/"):
+		return "subs"
+	case strings.HasPrefix(p, "/api/v2/logs"), strings.HasPrefix(p, "/api/logs"),
+		strings.HasPrefix(p, "/api/v2/diag"):
+		return "logs"
+	case strings.HasPrefix(p, "/api/nodes"), strings.HasPrefix(p, "/api/latency"),
+		strings.HasPrefix(p, "/api/groups"), strings.HasPrefix(p, "/api/proxies"):
+		return "proxy"
+	case strings.HasPrefix(p, "/api/conns"):
+		return "conn"
+	case strings.HasPrefix(p, "/api/config"):
+		return "route"
+	case strings.HasPrefix(p, "/api/v2/settings"):
+		return "panel"
+	case strings.HasPrefix(p, "/api/settings"), strings.HasPrefix(p, "/api/password"),
+		strings.HasPrefix(p, "/api/update"), strings.HasPrefix(p, "/api/core"),
+		strings.HasPrefix(p, "/api/v2/export"), strings.HasPrefix(p, "/api/v2/import"),
+		strings.HasPrefix(p, "/api/v2/score"):
+		return "core"
+	case strings.HasPrefix(p, "/api/overview"), strings.HasPrefix(p, "/api/status"),
+		strings.HasPrefix(p, "/api/traffic"):
+		return "overview"
+	}
+	return ""
 }
 
 // scopeFor 判断这次请求需要哪个作用域。
@@ -101,17 +147,21 @@ func clientIP(r *http.Request) string {
 
 // keyView 是给前端的密钥视图（不含哈希）。
 type keyView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Group    string `json:"group"`
-	GroupLab string `json:"group_label"`
-	Prefix   string `json:"prefix"`
-	Created  string `json:"created"`
-	LastUsed string `json:"last_used"`
-	ExpireAt string `json:"expire_at"`
-	Uses     int    `json:"uses"`
-	Enabled  bool   `json:"enabled"`
-	Expired  bool   `json:"expired"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Group    string   `json:"group"`
+	GroupLab string   `json:"group_label"`
+	Prefix   string   `json:"prefix"`
+	Created  string   `json:"created"`
+	LastUsed string   `json:"last_used"`
+	ExpireAt string   `json:"expire_at"`
+	Uses     int      `json:"uses"`
+	Enabled  bool     `json:"enabled"`
+	Expired  bool     `json:"expired"`
+	Read     []string `json:"read"`
+	Write    []string `json:"write"`
+	ReadLab  []string `json:"read_labels"`
+	WriteLab []string `json:"write_labels"`
 }
 
 // handleAPIKeys 处理 /api/v2/apikeys：GET 列表，POST 增删与启停。
@@ -121,19 +171,84 @@ func (sv *Server) handleAPIKeys(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, apiKeyPayload())
 	case http.MethodPost:
 		var req struct {
-			Action string `json:"action"`
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Group  string `json:"group"`
-			Days   int    `json:"days"`
+			Action string   `json:"action"`
+			ID     string   `json:"id"`
+			Name   string   `json:"name"`
+			Group  string   `json:"group"`
+			Days   int      `json:"days"`
+			Read   []string `json:"read"`
+			Write  []string `json:"write"`
+			// action=group 时用
+			Label string `json:"label"`
+			DescS string `json:"desc_text"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
 			return
 		}
 		switch req.Action {
+		case "group_add":
+			label := strings.TrimSpace(req.Label)
+			if label == "" {
+				writeJSON(w, 400, map[string]any{"error": "先给权限组起个名字"})
+				return
+			}
+			ks := store.LoadAPIKeys()
+			for _, g := range append(store.APIGroups(), ks.Groups...) {
+				if g.Label == label {
+					writeJSON(w, 400, map[string]any{"error": "已经有同名的权限组"})
+					return
+				}
+			}
+			scopes := []string{store.ScopeRead}
+			if len(req.Write) > 0 {
+				scopes = append(scopes, store.ScopeControl)
+			}
+			if len(req.Write) > 0 && (containsStr(req.Write, "core") || containsStr(req.Write, "subs")) {
+				scopes = append(scopes, store.ScopeConfig)
+			}
+			ks.Groups = append(ks.Groups, store.APIGroup{
+				Name:   "g" + store.NewFilterID(),
+				Label:  label,
+				Desc:   strings.TrimSpace(req.DescS),
+				Scopes: scopes,
+				Modules: map[string][]string{
+					"read":  store.CleanModules(req.Read),
+					"write": store.CleanModules(req.Write),
+				},
+			})
+			if err := store.SaveAPIKeys(ks); err != nil {
+				writeJSON(w, 500, map[string]any{"error": err.Error()})
+				return
+			}
+			sv.audit(r, store.AuditKey, "新建权限组", label, true)
+			writeJSON(w, 200, apiKeyPayload())
+		case "group_del":
+			ks := store.LoadAPIKeys()
+			for _, k := range ks.Keys {
+				if k.Group == req.ID {
+					writeJSON(w, 400, map[string]any{"error": "还有 Key 挂在这个权限组上，先改掉再删"})
+					return
+				}
+			}
+			out := ks.Groups[:0]
+			label := ""
+			for _, g := range ks.Groups {
+				if g.Name == req.ID {
+					label = g.Label
+					continue
+				}
+				out = append(out, g)
+			}
+			ks.Groups = out
+			if err := store.SaveAPIKeys(ks); err != nil {
+				writeJSON(w, 500, map[string]any{"error": err.Error()})
+				return
+			}
+			sv.audit(r, store.AuditKey, "删除权限组", label, true)
+			writeJSON(w, 200, apiKeyPayload())
 		case "create":
-			_, k, token, err := store.NewAPIKey(req.Name, req.Group, req.Days)
+			_, k, token, err := store.NewAPIKey(req.Name, req.Group, req.Days, req.Read, req.Write)
 			if err != nil {
 				sv.audit(r, store.AuditKey, "创建 API Key", req.Name, false)
 				writeJSON(w, 400, map[string]any{"error": err.Error()})
@@ -198,7 +313,20 @@ func keyOf(k store.APIKey, now time.Time) keyView {
 		Uses:     k.Uses,
 		Enabled:  k.Enabled,
 		Expired:  k.Expired(now),
+		Read:     append([]string{}, k.Read...),
+		Write:    append([]string{}, k.Write...),
+		ReadLab:  moduleLabels(k.Read),
+		WriteLab: moduleLabels(k.Write),
 	}
+}
+
+// moduleLabels 把模块 key 转成中文名。
+func moduleLabels(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		out = append(out, store.ModuleLabel(v))
+	}
+	return out
 }
 
 // apiKeyPayload 组出「权限组 + 密钥」的响应体。
@@ -216,7 +344,7 @@ func apiKeyPayload() map[string]any {
 		}
 		views = append(views, v)
 	}
-	groups := make([]map[string]any, 0, 3)
+	groups := make([]map[string]any, 0, 6)
 	for _, g := range store.APIGroups() {
 		groups = append(groups, map[string]any{
 			"name":   g.Name,
@@ -226,12 +354,24 @@ func apiKeyPayload() map[string]any {
 			"keys":   counts[g.Name],
 		})
 	}
+	// 自建权限组也列出来，keys 数按组名统计
+	useGroups := groups
+	if custom := store.LoadAPIKeys().Groups; len(custom) > 0 {
+		for _, g := range custom {
+			useGroups = append(useGroups, map[string]any{
+				"name": g.Name, "label": g.Label, "desc": g.Desc,
+				"scopes": g.Scopes, "keys": counts[g.Name], "custom": true,
+				"modules": g.Modules,
+			})
+		}
+	}
 	return map[string]any{
-		"groups": groups,
-		"keys":   views,
-		"total":  len(views),
-		"active": active,
-		"now":    now.Format("2006-01-02 15:04:05"),
+		"groups":  useGroups,
+		"modules": store.APIModules(),
+		"keys":    views,
+		"total":   len(views),
+		"active":  active,
+		"now":     now.Format("2006-01-02 15:04:05"),
 	}
 }
 
@@ -284,4 +424,14 @@ func (sv *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		"persist": !sv.settings().UI.AuditOff,
 		"now":     time.Now().Format("2006-01-02 15:04:05"),
 	})
+}
+
+// containsStr 是给小工具用的字符串包含判断。
+func containsStr(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }

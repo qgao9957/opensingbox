@@ -71,6 +71,8 @@ func (sv *Server) handleV2DNS(w http.ResponseWriter, r *http.Request) {
 		sv.audit(r, store.AuditConfig, "修改 DNS 设置", "", true)
 		resp := map[string]any{"ok": true, "dns": s.DNS}
 		if body.Apply {
+			// DNS 端口/采集开关可能变了，中继要跟着重启
+			StartDNSRelay()
 			if err := sv.applyCore(); err != nil {
 				// 配置已经存下来了，只是内核没重启成功（容器里没有服务管理会走到这）
 				resp["ok"] = true

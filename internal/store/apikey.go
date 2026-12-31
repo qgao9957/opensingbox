@@ -30,6 +30,8 @@ type APIGroup struct {
 	Label  string   `json:"label"`
 	Desc   string   `json:"desc"`
 	Scopes []string `json:"scopes"`
+	// Modules 是自建权限组带的模块模板（read / write 两份模块 key 列表）。
+	Modules map[string][]string `json:"modules,omitempty"`
 }
 
 // APIGroups 是内置的三档权限组。
@@ -42,7 +44,27 @@ func APIGroups() []APIGroup {
 }
 
 // GroupBy 按名字找权限组，找不到时回落到只读。
+// GroupBy 按 name 找权限组：先内置三档，再自建组，都没有就回落到只读。
 func GroupBy(name string) APIGroup {
+	name = strings.TrimSpace(name)
+	for _, g := range APIGroups() {
+		if g.Name == name {
+			return g
+		}
+	}
+	for _, g := range LoadAPIKeys().Groups {
+		if g.Name == name {
+			return g
+		}
+	}
+	// 自定义：权限只看 Key 上勾的模块清单，组本身不带任何作用域
+	if name == "custom" || name == "" {
+		return APIGroup{Name: "custom", Label: "自定义", Desc: "按勾选的模块逐项授权"}
+	}
+	return APIGroups()[0]
+}
+
+func groupByBuiltin(name string) APIGroup {
 	for _, g := range APIGroups() {
 		if g.Name == strings.TrimSpace(name) {
 			return g
@@ -73,6 +95,45 @@ type APIKey struct {
 	ExpireAt string `json:"expire_at,omitempty"`
 	Uses     int    `json:"uses"`
 	Enabled  bool   `json:"enabled"`
+	// Read / Write 是模块级权限（勾选表）。为空表示按权限组的粗粒度作用域走，
+	// 老版本建的 Key 因此不受影响。
+	Read  []string `json:"read,omitempty"`
+	Write []string `json:"write,omitempty"`
+}
+
+// CanRead 判断这把 Key 能不能读某个模块。
+func (k APIKey) CanRead(mod string) bool {
+	if mod == "" {
+		return true
+	}
+	if len(k.Read) == 0 && len(k.Write) == 0 {
+		return KeyCan(k.Group, ScopeRead)
+	}
+	if contains(k.Read, mod) {
+		return true
+	}
+	// 勾了写权限自动带读权限，与面板上的说明一致
+	return contains(k.Write, mod)
+}
+
+// CanWrite 判断这把 Key 能不能写某个模块。
+func (k APIKey) CanWrite(mod string) bool {
+	if mod == "" {
+		return true
+	}
+	if len(k.Read) == 0 && len(k.Write) == 0 {
+		return KeyCan(k.Group, ScopeConfig) || KeyCan(k.Group, ScopeControl)
+	}
+	return contains(k.Write, mod)
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 // Expired 判断是否已过期（ExpireAt 为空表示永不过期）。
@@ -91,8 +152,11 @@ func (k APIKey) Expired(now time.Time) bool {
 }
 
 // APIKeyStore 是 data/apikeys.json 的结构。
+//
+// Groups 是用户在面板上自建的权限组（权限预设），存在于内置三档之外。
 type APIKeyStore struct {
-	Keys []APIKey `json:"keys"`
+	Keys   []APIKey   `json:"keys"`
+	Groups []APIGroup `json:"groups,omitempty"`
 }
 
 // APIKeyPath 是密钥的落盘位置。
@@ -135,7 +199,7 @@ func HashToken(t string) string {
 
 // NewAPIKey 生成一把新密钥，返回更新后的表、密钥记录和明文 token。
 // days<=0 表示永不过期。
-func NewAPIKey(name, group string, days int) (APIKeyStore, APIKey, string, error) {
+func NewAPIKey(name, group string, days int, read, write []string) (APIKeyStore, APIKey, string, error) {
 	ks := LoadAPIKeys()
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -159,6 +223,16 @@ func NewAPIKey(name, group string, days int) (APIKeyStore, APIKey, string, error
 		Prefix:  token[:12],
 		Created: now.Format("2006-01-02 15:04:05"),
 		Enabled: true,
+	}
+	if len(read) > 0 || len(write) > 0 {
+		k.Read = CleanModules(read)
+		k.Write = CleanModules(write)
+		// 写权限自动带读权限
+		for _, m := range k.Write {
+			if !contains(k.Read, m) {
+				k.Read = append(k.Read, m)
+			}
+		}
 	}
 	if days > 0 {
 		k.ExpireAt = now.AddDate(0, 0, days).Format("2006-01-02 15:04:05")

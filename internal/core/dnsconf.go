@@ -92,7 +92,13 @@ func mihomoDNS(s *store.Settings, lists store.Lists) omap {
 	}
 	// 劫持 / 监听 53：mihomo 的 dns.listen 就是「自己开一个 DNS 端口」
 	if d.Hijack || d.Listen53 {
-		block = append(block, kv("listen", "0.0.0.0:"+itoa(d.Port)))
+		// 开了解析流水采集时，内核只监听回环，公网端口交给面板中继：
+		// mihomo 本身不输出逐条解析日志，只有这样才拿得到真实的查询流水。
+		if d.Capture {
+			block = append(block, kv("listen", "127.0.0.1:"+itoa(d.CorePort())))
+		} else {
+			block = append(block, kv("listen", "0.0.0.0:"+itoa(d.Port)))
+		}
 	}
 	return block
 }
