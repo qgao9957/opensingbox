@@ -1,0 +1,42 @@
+name: apply-conn
+on:
+  push:
+    paths:
+      - .github/workflows/apply-conn.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: apply patch
+        run: |
+          set -e
+          curl -sfL https://aka.doubaocdn.com/s/3SRw2VLKAI -o /tmp/p.xz
+          echo "8fec109f476f7724bdd123612e8df46fb390b40dc0e8b0e4432cf8077dc51ffc  /tmp/p.xz" | sha256sum -c -
+          xz -dc /tmp/p.xz > /tmp/p.patch
+          git apply --check -p1 /tmp/p.patch
+          git apply -p1 /tmp/p.patch
+          go build ./...
+          go vet ./...
+          go test ./...
+          git config user.name "opensingbox-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(panel): 连接页改分流就地弹窗 + 按终端展开三层切换"
+          git push origin HEAD:main
+      - name: cleanup
+        run: |
+          set -e
+          git config user.name "opensingbox-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git pull --rebase origin main
+          git rm -q .github/workflows/apply-conn.yml
+          git commit -m "清理：删除一次性 apply-conn workflow"
+          git push origin HEAD:main
