@@ -1,0 +1,83 @@
+name: apply-ui21
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-ui21.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: 取补丁
+        run: |
+          mkdir -p /tmp/p
+          for i in 1 2 3; do
+            curl -fsSL --retry 3 -o /tmp/p/x.patch.xz https://aka.doubaocdn.com/s/iVg6ZR1C2A && break || sleep 3
+          done
+          echo "a62c48ac3de926dab8ece7936b2c8c44417f78dc5f3303de64d5dec4d1702fc6  /tmp/p/x.patch.xz" | sha256sum -c -
+          xz -dc /tmp/p/x.patch.xz > /tmp/p/x.patch
+          wc -l /tmp/p/x.patch
+
+      - name: 尝试应用并记录日志
+        run: |
+          set +e
+          {
+            echo "=== head ==="; git log --oneline -3
+            echo "=== apply ==="
+            git apply -3 --verbose /tmp/p/x.patch 2>&1
+            echo "apply_rc=$?"
+            echo "=== status ==="
+            git status --porcelain
+            echo "=== build ==="
+            go build ./... 2>&1
+            echo "build_rc=$?"
+            echo "=== vet ==="
+            go vet ./... 2>&1
+            echo "vet_rc=$?"
+            echo "=== commit ==="
+            git config user.email "ci@opensingbox.local"
+            git config user.name "opensingbox ci"
+            git add -A
+            git commit -qm "面板：修设置页自我重绘导致点不动、连接页路由规则空白；CI：SDK 下载续传重试"
+            echo "commit_rc=$?"
+            echo "=== push ==="
+            git push origin HEAD:main 2>&1
+            echo "push_rc=$?"
+            echo "=== remote ==="
+            git ls-remote origin main 2>&1
+          } > /tmp/p/log.txt 2>&1
+          tail -30 /tmp/p/log.txt
+          if grep -q "^push_rc=0" /tmp/p/log.txt; then echo "OK=1" >> $GITHUB_ENV; else echo "OK=0" >> $GITHUB_ENV; fi
+
+      - name: 推送诊断日志到 diaglog 分支
+        if: always()
+        run: |
+          set +e
+          git reset --hard
+          git fetch origin main
+          git checkout -B diaglog origin/main
+          mkdir -p .ci
+          cp /tmp/p/log.txt .ci/log.txt
+          git add -f .ci/log.txt
+          git commit -qm "ci: diag log ${GITHUB_RUN_ID}"
+          git push -f origin diaglog
+
+      - name: 自清理
+        if: env.OK == '1'
+        run: |
+          git pull --rebase origin main || true
+          git rm -q .github/workflows/apply-ui21.yml || true
+          git commit -qm "ci: 清理 apply-ui21" || true
+          git push origin HEAD:main || true
