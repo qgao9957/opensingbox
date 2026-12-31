@@ -99,15 +99,17 @@ jobs:
       - name: 下载 OpenWrt ${{ matrix.sdk }} SDK
         run: |
           set -e
-          # 该站对大文件常中途掐断（curl: (18) transfer closed），单次下载经常挂；
-          # 所以：目录页先落盘再匹配、双源、每轮限时 + 低速就掐，按 -C - 多轮续传。
+          # 两个坑：①该站对大文件常中途掐断（curl: (18) transfer closed）；
+          # ②官方源从 runner 上常常长时间无响应。
+          # 所以：国内镜像优先（实测快一个数量级）、官方源傅底；
+          # 目录页先落盘再匹配；每轮限时 10 分钟 + 低于 20KB/s 持续 60 秒就掐，按 -C - 多轮续传。
           REL="${{ matrix.sdk }}/targets/${{ matrix.target }}/${{ matrix.subtarget }}"
           BASE=""
-          for host in https://downloads.openwrt.org https://mirror.sjtu.edu.cn/openwrt; do
-            echo "== 取目录页：$host"
+          for host in https://mirror.sjtu.edu.cn/openwrt/releases https://downloads.openwrt.org/releases; do
+            echo "== 取目录页：$host/$REL"
             if curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 --max-time 60 \
-                 -o /tmp/list.html "$host/releases/$REL/"; then
-              BASE="$host/releases/$REL/"
+                 -o /tmp/list.html "$host/$REL/"; then
+              BASE="$host/$REL/"
               echo "使用源：$BASE"
               break
             fi
@@ -123,8 +125,6 @@ jobs:
                      | awk 'tolower($1)=="content-length:"{v=$2} END{gsub(/\r/,"",v); print v}')
           echo "远端大小：${EXPECT:-未知}"
           rm -f /tmp/sdk.tar
-          # 每轮限时最多 10 分钟，速度低于 20KB/s 持续 60 秒就主动掐掉重试，
-          # 保证一次卡死不会把整个 job 拖到超时
           GOT=0
           for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
             curl -fL -C - --retry 2 --retry-all-errors --retry-delay 2 \
@@ -134,7 +134,7 @@ jobs:
             NEW=$(stat -c %s /tmp/sdk.tar 2>/dev/null || echo 0)
             echo "第 $i 轮：$NEW / ${EXPECT:-未知} 字节（本轮 +$((NEW-GOT))）"
             if [ -n "$EXPECT" ] && [ "$NEW" -ge "$EXPECT" ]; then break; fi
-            if [ -z "$EXPECT" ] && [ "$NEW" -eq "$GOT" ] && [ "$NEW" -gt 52428800 ]; then
+            if [ -z "$EXPECT" ] && [ "$NEW" -eq "$GOT" ] && [ "$NEW" -gt 209715200 ]; then
               echo "体积未知但已多轮无增长，按已下载完成处理"
               break
             fi
