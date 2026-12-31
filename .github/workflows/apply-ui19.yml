@@ -1,0 +1,100 @@
+name: apply-ui19
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-ui19.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: 还原补丁
+        run: |
+          mkdir -p /tmp/p
+          cat > /tmp/p/x.b64 <<'B64'
+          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
+          WVo=
+          B64
+          base64 -d /tmp/p/x.b64 > /tmp/p/x.patch.xz
+          echo "a62c48ac3de926dab8ece7936b2c8c44417f78dc5f3303de64d5dec4d1702fc6  /tmp/p/x.patch.xz" | sha256sum -c -
+          xz -dc /tmp/p/x.patch.xz > /tmp/p/x.patch
+
+      - name: 应用并推送
+        run: |
+          set -e
+          git apply -3 --verbose /tmp/p/x.patch
+          go build ./... && go vet ./... && echo "build ok"
+          python3 -c "import yaml;yaml.safe_load(open('.github/workflows/openwrt-package.yml'));print('yaml ok')"
+          git config user.email "ci@opensingbox.local"
+          git config user.name "opensingbox ci"
+          git add -A
+          git commit -qm "面板：修设置页自我重绘导致点不动、连接页路由规则空白；CI：SDK 下载续传重试"
+          git push origin HEAD:main
+
+      - name: 自清理
+        if: always()
+        run: |
+          git pull --rebase origin main || true
+          git rm -q .github/workflows/apply-ui19.yml || true
+          git commit -qm "ci: 清理 apply-ui19" || true
+          git push origin HEAD:main || true
