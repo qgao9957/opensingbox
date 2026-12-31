@@ -6,8 +6,9 @@ package core
 //	mihomo   dns: 段 + hosts: + rule-providers:
 //	sing-box dns.servers / dns.rules + 过滤名单走 route 的 rule_set
 //
-// FakeIP 只有 mihomo 支持（sing-box 侧目前靠远程解析 + hijack-dns 动作），
-// 所以在 sing-box 下 FakeIP 开关不生效，面板上会标明。
+// 两个内核都支持的：上游、指定域名、过滤名单、域名→固定 IP 重写、FakeIP。
+// sing-box 侧域名→域名的 CNAME 改写没有对应能力（没有 rewrite 动作），
+// 通配（*.x）→固定 IP 也不行：predefined 应答里的名字是写死的，和查询名对不上。
 
 import (
 	"net"
@@ -222,7 +223,41 @@ func singboxDNS(s *store.Settings, lists store.Lists, proxyDetour string) map[st
 		proxyTags = []string{"dns-proxy"}
 	}
 
+	fakeTag := ""
+	if d.FakeIP {
+		fake := map[string]any{"tag": "dns-fakeip", "type": "fakeip", "inet4_range": fakeIPRange(d.FakeCIDR)}
+		all = append(all, fake)
+		fakeTag = "dns-fakeip"
+	}
+
 	rules := []any{}
+	// 重写：固定 IP 用 predefined 直接给出应答（sing-box 没有 hosts 段，也没有 rewrite 动作）
+	if d.RewritesOn {
+		for _, rw := range d.Rewrites {
+			if !rw.On || strings.TrimSpace(rw.From) == "" || rw.Mode != "ip" {
+				continue
+			}
+			from := strings.TrimSpace(rw.From)
+			if strings.HasPrefix(from, "*.") {
+				// 通配改写成固定 IP：predefined 的应答名是写死的，对不上子域名，跳过
+				continue
+			}
+			to := strings.TrimSpace(rw.To)
+			if net.ParseIP(to) == nil {
+				continue
+			}
+			typ := "A"
+			if strings.Contains(to, ":") {
+				typ = "AAAA"
+			}
+			rules = append(rules, map[string]any{
+				"domain": []string{from},
+				"action": "predefined",
+				"answer": []string{from + ". 60 IN " + typ + " " + to},
+			})
+		}
+	}
+
 	// 指定域名规则优先
 	if d.RulesOn {
 		for _, r := range d.Rules {
@@ -268,6 +303,14 @@ func singboxDNS(s *store.Settings, lists store.Lists, proxyDetour string) map[st
 		"domain_suffix": []string{"lan", "local", "home.arpa", "arpa", "internal"},
 		"server":        dirTags[0],
 	})
+	// 放行域名：这些域名不走 FakeIP，直接给真实地址
+	if d.FakeIP && len(d.Allow) > 0 {
+		rules = append(rules, map[string]any{"domain_suffix": d.Allow, "server": dirTags[0]})
+	}
+	if fakeTag != "" {
+		// A/AAAA 交给 FakeIP，其余类型（TXT/MX 等）走 final
+		rules = append(rules, map[string]any{"query_type": []string{"A", "AAAA"}, "server": fakeTag})
+	}
 
 	final := proxyTags[0]
 	if store.NormalizeMode(s.Mode) == store.ModeDirect {

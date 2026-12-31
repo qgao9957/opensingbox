@@ -112,6 +112,13 @@ func startRelayLocked() {
 		relayErr = ""
 		return
 	}
+	// sing-box 不提供「拿一个端口当 DNS 服务」的能力（DNS 只服务经 tun/重定向进来的查询），
+	// 面板要是把 7853 抢过去，转发目标上没人听，局域网解析会直接黑洞 —— 所以直接不接管。
+	if store.NormalizeCore(s.Core) == store.CoreSingBox {
+		relayOn = false
+		relayErr = "当前内核是 sing-box：它只在 tun/重定向链路里处理 DNS，没有独立监听端口可用，解析流水不可用（不影响上网）"
+		return
+	}
 	port := d.Port
 	target := "127.0.0.1:" + strconv.Itoa(d.CorePort())
 	udp, err := listenUDP(port)
