@@ -196,6 +196,62 @@ curl -fsSL https://cdn.jsdelivr.net/gh/qgao9957/opensingbox@main/scripts/update.
 
 用 OpenWrt 软件包装的，升级就是装新版包；离线用户把新 zip 解压后 `sh install.sh` 覆盖一遍。
 
+### 6.1 从旧版本升上来要注意什么
+
+`data/settings.json` 里缺的字段一律按默认值补齐，**不用删配置重来**；服务名、安装目录（`/opt/opensingbox`）、
+面板端口（`3323`）都没变。下面几处是新版本的行为变化，升级后按下面对一遍：
+
+**① DNS 页与解析流水（本轮变化最大）**
+
+- `sing-box` 内核下没有独立 DNS 监听端口，所以 `7853` 现在由**面板自己应答**（上游、指定域名、过滤名单、
+  重写含通配与 CNAME 改写都在面板侧生效），内核只在 tun / 重定向链路里处理 DNS。
+  - 升级后要在「设置 → DNS」点一次**保存并生效**，面板才会把端口接过来；页面顶部会显示「面板应答」。
+  - 这条链路上 **FakeIP 不参与**（假地址还原在内核里做），局域网拿到真实 IP；想看 FakeIP 就继续走 tun。
+  - 中继自带四层自愈：抢不到端口 → 回落内核直听 → 每 30 秒重试 3 次 → 端口空了自动恢复采集；
+    面板收到 SIGTERM 会先把公网端口交还再退出。
+- 「域名解析查询」的流水**只留最近 3 分钟、最多 2000 条，全在内存里**，不再写 `data/logs/`，重启即清空。
+  mihomo 内核即使把日志开到 debug 也不打逐条 DNS，所以这一页的数据来自面板中继，而不是内核日志。
+- 旧版本里 `data/logs/` 下如果有 DNS 相关文件，可以直接删掉，新版本不会再写。
+
+**② API 密钥（设置 → API）**
+
+- 新密钥的明文用 `data/apikey.key`（32 字节，`0600`）做 AES-GCM 加密后另存一份，列表里点小眼睛就能随时查看、
+  复制，手机端在名字下方给「👁 查看密钥」按钮。
+- **升级前建的老密钥没有这份加密副本**，列表里显示「重发」：点一下会换发新 token 并显示一次，
+  旧 token 立即 401。要用就给老密钥点一次「重发」，或直接删掉重建。
+- `/api/v2/apikeys` 现在对**任何 API Key 一律 403**（连读都不许），只能登录面板密码操作，避免密钥自己给自己提权。
+
+**③ 订阅命名规则（设置 → 订阅管理）**
+
+- 新字段 `sub_rule` **默认关闭**，升级后合并结果和以前完全一样（仍是「订阅名-节点名」）。
+- 开启后可以加前缀 / 批量替换 / 把「香港、日本」折成 `HK`、`JP`，并调整订阅顺序；
+  但**改名会换掉节点标签**——链式代理、目标分流里写死的旧节点名会失效，改完记得回去重选一次。
+
+**④ 其它**
+
+- 连接页「日志」页签同样是 3 分钟内存环形（`/api/v2/logs`），不落盘；要留档请用「排错 → 导出诊断包」。
+- 双内核照旧：`naive` 在 mihomo 需 ≥ 1.19.36，sing-box 需带 cronet；切换内核会自动按新内核重渲染配置。
+
+升级后建议照这个顺序过一遍：
+
+```sh
+# 1) 确认版本与服务
+opensingbox version
+systemctl status opensingbox-panel     # OpenWrt: /etc/init.d/opensingbox-panel status
+
+# 2) 重新合并一次订阅（节点命名规则改过的话这步必须做）
+opensingbox sub merge
+
+# 3) 内核配置自检（重渲染当前内核配置并跑一遍 check；也可以用原生命令，见下）
+opensingbox config render
+sing-box check -c /opt/opensingbox/data/sing-box.json
+# 用 mihomo 时换成：
+/opt/opensingbox/bin/mihomo -t -d /opt/opensingbox/data/mihomo -f /opt/opensingbox/data/mihomo.yaml
+```
+
+然后在面板里：设置 → DNS 保存一次（接管 7853）→ 设置 → API 检查老密钥是否要「重发」→
+发起一次解析看「域名解析查询」是否有流水。
+
 ---
 
 ## 7. 卸载

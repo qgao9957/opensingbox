@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- **文档：补「6.1 从旧版本升上来要注意什么」**（`docs/install.md`）：DNS 由面板应答要保存一次、
+  流水只留 3 分钟内存、老 API 密钥显示「重发」、命名规则默认关闭且改名会换标签，
+  以及升级后三步核对命令（`opensingbox version` / `sub merge` / `config render`）。
+
 - **订阅管理：节点命名规则**（PC / 手机自适应）：
   - 新增 `store.SubRule`（`sub_rule`）：`on` / `prefix` / `sep` / `renames[]` / `regions[]` / `order[]`，
     随设置一起落盘，老设置文件没有这一段时行为不变（仍然「订阅名-节点名」）。
