@@ -1433,7 +1433,8 @@ function renderSetting(){
    +'<div class="flex"><span class="sect" style="margin:0;min-width:150px">PC 端代理组列数</span>'+v2sel('pc_cols',[['1','单列'],['2','双列']],120)+'</div>'
    +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">移动端代理组列数</span>'+v2sel('mobile_cols',[['1','单列'],['2','双列']],120)+'</div>'
    +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">左侧栏显示</span>'+v2sel('rail_items',[['hw+net','硬件负载 + 网络状态'],['hw','只显示硬件负载'],['none','不显示']],200)+'</div>'
-   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">隐藏不可用节点</span>'+v2sw('hide_dead',u.hide_dead)+'</div></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:150px">隐藏不可用节点</span>'+v2sw('hide_dead',u.hide_dead)+'</div>'
+   +'<div class="mini" style="margin-top:10px">PC 和手机共用同一套配置，样式按窗口宽度自动切换（640px 为界）：宽屏是左侧栏 + 多列；窄屏是抽屉侧栏 + 单列。上面两个「列数」只影响对应宽度的排列。</div></div>'
 
   +'<div class="card" style="margin-bottom:12px"><h3>检测阈值<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
    +'<div class="sect">延时检测（毫秒）</div><div class="flex">'
@@ -1447,9 +1448,11 @@ function renderSetting(){
    +'<div class="mini" style="margin-bottom:8px">自动优选组和代理页的延迟测试用这几个地址；直连站点只给内置直连用。</div>';
   sites.forEach(function(s,i){
    html+='<div class="row"><div class="flex" style="flex:1;min-width:220px"><input type="text" data-ui="sites" data-i="'+i+'" data-f="name" value="'+esc(s.name)+'" style="width:110px"><input type="text" data-ui="sites" data-i="'+i+'" data-f="url" value="'+esc(s.url)+'" style="flex:1;min-width:200px"></div>'
-    +'<div class="right"><span class="badge">'+esc(s.key||'')+'</span>'+(s.direct?'<span class="badge y">直连</span>':'')+'</div></div>';
+    +'<div class="right" style="white-space:nowrap"><span class="badge">'+esc(s.key||'')+'</span>'+(s.direct?'<span class="badge y">直连</span>':'')
+    +'<button class="sm" data-act="sitedel" data-i="'+i+'">删除</button></div></div>';
   });
-  html+='</div>';
+  html+='<div class="flex" style="margin-top:10px"><button class="sm" data-act="siteadd">+ 添加站点</button><span class="mini">站点名只影响显示；直连站点用于判断「本地网络是否正常」。</span></div>'
+   +'</div>';
  } else if(tab==='api'){
   loadV2();
   if(!S.api||!S.audit)loadAPI();
@@ -1878,6 +1881,15 @@ function act(name,d,el){
    if(i>=gl.length){toast('已全部跟随默认出口');refresh();return}
    api('/api/traffic','POST',{group:gl[i],out:'follow'}).then(function(){step(i+1)}).catch(function(e){toast(gl[i]+'：'+e.message);step(i+1)});
   };if(!gl.length){toast('没有分流类别');return}step(0);return}
+ if(name==='siteadd'){
+  var u0=v2ui(),arr=(u0.sites||[]).slice();
+  arr.push({key:'site'+(arr.length+1),name:'自定义站点',url:'https://'});
+  api('/api/v2/settings','PUT',{ui:{sites:arr}}).then(function(d){S.v2=d;toast('已添加站点');renderSetting()}).catch(function(e){toast(e.message)});return}
+ if(name==='sitedel'){
+  var u1=v2ui(),arr2=(u1.sites||[]).slice(),ix=Number(d.i);
+  if(arr2.length<=1){toast('至少留一个站点');return}
+  arr2.splice(ix,1);
+  api('/api/v2/settings','PUT',{ui:{sites:arr2}}).then(function(x){S.v2=x;toast('已删除');renderSetting()}).catch(function(e){toast(e.message)});return}
  if(name==='devnew'){loadSettings();setTimeout(function(){devModal('')},120);return}
  if(name==='devedit'){devModal(d.cidr);return}
  if(name==='devdel'){devDel(d.cidr);return}
