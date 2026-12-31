@@ -180,12 +180,6 @@ type TUN struct {
 	MTU     int    `json:"mtu"`
 }
 
-// DNS 是内置 DNS 的上游。
-type DNS struct {
-	Direct string `json:"direct"`
-	Proxy  string `json:"proxy"`
-}
-
 // Node 是一个出站节点，Outbound 为 sing-box 出站对象的原始 JSON。
 type Node struct {
 	Tag      string         `json:"tag"`
@@ -761,7 +755,7 @@ func Default() *Settings {
 		Core:      "sing-box",
 		Mode:      ModeRule,
 		Nodes:     []Node{},
-		DNS:       DNS{Direct: "223.5.5.5", Proxy: "https://1.1.1.1/dns-query"},
+		DNS:       DefaultDNS(),
 		TUN:       TUN{Address: "172.19.0.1/30", Stack: "gvisor", MTU: 9000},
 		UI:        DefaultUI(),
 		Chains:    []Chain{},
@@ -789,6 +783,7 @@ func Load() (*Settings, error) {
 	s.Core = NormalizeCore(s.Core)
 	s.Mode = NormalizeMode(s.Mode)
 	s.UI.Normalize()
+	s.DNS.Normalize()
 	s.Chains = SanitizeChains(s.Chains)
 	s.Share.Normalize(s.PanelPort)
 	// 老版本订阅里 naive 可能被存成 http2 之类的别名，加载时统一成规范名

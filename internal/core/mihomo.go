@@ -34,8 +34,6 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 	if mtu <= 0 {
 		mtu = 9000
 	}
-	dnsDirect := orElse(strings.TrimSpace(s.DNS.Direct), "223.5.5.5")
-	dnsProxy := orElse(strings.TrimSpace(s.DNS.Proxy), "https://1.1.1.1/dns-query")
 
 	tun := omap{
 		kv("enable", true),
@@ -50,29 +48,8 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 
 	lists := s.Lists.Clean()
 
-	dnsPolicy := omap{}
-	// 名单里的域名用对应 DNS 解析，排在 geosite:cn 之前，避免国内 DNS 先命中。
-	if len(lists.DirectDomains) > 0 {
-		dnsPolicy = append(dnsPolicy, kv(domainPolicyKey(lists.DirectDomains), []any{dnsDirect}))
-	}
-	if len(lists.ProxyDomains) > 0 {
-		dnsPolicy = append(dnsPolicy, kv(domainPolicyKey(lists.ProxyDomains), []any{dnsProxy}))
-	}
-	dnsPolicy = append(dnsPolicy, kv("geosite:cn", []any{dnsDirect}))
-	for _, suf := range []string{"+.lan", "+.local", "+.home.arpa", "+.arpa", "+.internal"} {
-		dnsPolicy = append(dnsPolicy, kv(suf, []any{dnsDirect}))
-	}
-	dnsBlock := omap{
-		kv("enable", true),
-		kv("ipv6", false),
-		kv("respect-rules", true),
-		kv("enhanced-mode", "fake-ip"),
-		kv("fake-ip-range", "198.18.0.1/16"),
-		kv("default-nameserver", []any{plainIP(dnsDirect)}),
-		kv("nameserver", []any{dnsProxy}),
-		kv("proxy-server-nameserver", []any{dnsDirect}),
-		kv("nameserver-policy", dnsPolicy),
-	}
+	// DNS 段交给 dnsconf.go 统一生成（上游列表 / 指定域名规则 / FakeIP / 监听端口）
+	dnsBlock := mihomoDNS(s, lists)
 
 	root := omap{
 		kv("mixed-port", 7890),
@@ -90,6 +67,12 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		kv("profile", omap{kv("store-selected", true), kv("store-fake-ip", true)}),
 		kv("tun", tun),
 		kv("dns", dnsBlock),
+	}
+	if hosts := mihomoHosts(s); hosts != nil {
+		root = append(root, kv("hosts", hosts))
+	}
+	if rp := mihomoRuleProviders(s); rp != nil {
+		root = append(root, kv("rule-providers", rp))
 	}
 
 	if len(allNames) > 0 {
@@ -135,6 +118,19 @@ func BuildMihomo(s *store.Settings) (omap, []string, error) {
 		}
 		for _, c := range lists.ProxyCIDRs {
 			rules = append(rules, "IP-CIDR,"+c+","+forceProxy+",no-resolve")
+		}
+	}
+	// 广告 / 追踪名单最优先：命中的直接拒绝，后面再谈分流
+	{
+		head := []any{}
+		for _, v := range filterAllowRules(s) {
+			head = append(head, v)
+		}
+		for _, v := range filterRejectRules(s) {
+			head = append(head, v)
+		}
+		if len(head) > 0 {
+			rules = append(head, rules...)
 		}
 	}
 	rules = append(rules,

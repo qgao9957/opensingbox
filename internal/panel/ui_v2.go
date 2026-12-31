@@ -161,7 +161,7 @@ pre{background:var(--card2);border:1px solid var(--line);border-radius:10px;padd
 .empty{color:var(--mut);font-size:12.5px;padding:14px 0;text-align:center}
 .mini-dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:4px}
 html[data-theme=light] .cbar,html[data-theme=light] .bar,html[data-theme=light] .sharebar{background:#e3e9f2}
-html[data-theme=light] .switch{background:#cbd5e1}
+html[data-theme=light] .switch{background:#cbd5e1}html[data-theme=light] .switch.on{background:#2b9b70}
 html[data-theme=light] .dot,html[data-theme=light] .sig i,html[data-theme=light] .srow .sbar i{background:#d7e0ea}
 html[data-theme=light] .daybar:hover{background:rgba(47,127,224,.07)}
 html[data-theme=light] .avgline b{background:var(--card)}
@@ -1212,6 +1212,217 @@ function devDel(cidr){
   .then(function(d){S.settings=d;loadV2();renderSetting()})
   .catch(function(e){toast(e.message)});
 }
+/* ---------------- 设置 → DNS（复刻 Open-Box） ---------------- */
+var DNSM={side:'direct',proto:'udp',addr:'',port:0,idx:-1,match:'suffix',values:'',note:'',ups:[],rwmode:'domain',from:'',to:'',fid:'',fname:'',furl:''};
+function dnsD(){return (S.dns&&S.dns.dns)||{}}
+function loadV2DNS(){
+ api('/api/v2/dns').then(function(d){S.dns=d;if(S.page==='setting'&&S.tab.set==='dns')renderSetting()}).catch(function(e){toast(e.message)});
+}
+function dnsSave(patch,apply,cb){
+ var d=JSON.parse(JSON.stringify(dnsD()||{}));
+ Object.keys(patch||{}).forEach(function(k){d[k]=patch[k]});
+ api('/api/v2/dns','PUT',{dns:d,apply:!!apply}).then(function(r){
+  S.dns=Object.assign({},S.dns||{},{dns:r.dns});
+  if(r.warn){toast(r.warn)}else if(apply){toast('DNS 设置已保存并生效')}
+  if(S.page==='setting'&&S.tab.set==='dns')renderSetting();
+  if(cb)cb(r);
+ }).catch(function(e){toast(e.message)});
+}
+function dnsAct(body,cb){
+ api('/api/v2/dns/action','POST',body).then(function(r){
+  if(cb){cb(r);return}
+  if(r&&r.ok){toast('完成')}else{toast((r&&r.error)||'操作失败')}
+ }).catch(function(e){toast(e.message)});
+}
+function dnsSw(k,on){return '<button class="switch'+(on?' on':'')+'" data-act="dnssw" data-k="'+k+'"><i></i></button>'}
+function dnsProtoName(p){return ({udp:'UDP',tcp:'TCP',doh:'DoH',dot:'DoT'})[String(p||'udp').toLowerCase()]||'UDP'}
+function dnsUpText(u){
+ var a=u.addr||'',p=u.port||0,proto=String(u.proto||'udp').toLowerCase();
+ return a+(p&&!(proto==='doh'&&a.indexOf('://')>0)?(':'+p):'');
+}
+function dnsUpRow(u,side,i){
+ return '<div class="row"><div><div class="name mono">'+esc(dnsUpText(u))+' <span class="badge">'+dnsProtoName(u.proto)+'</span></div>'
+  +'<div class="sub">'+(side==='direct'?'用于直连解析（国内域名、局域网名字）':'用于代理解析（走代理出口查询，避免 DNS 泄漏）')+'</div></div>'
+  +'<div class="right" style="white-space:nowrap"><span class="mini" id="upt_'+side+'_'+i+'"></span>'
+  +'<button class="sm" data-act="dnsuptest" data-side="'+side+'" data-i="'+i+'">⚡ 测试</button>'
+  +'<button class="sm" data-act="dnsupedit" data-side="'+side+'" data-i="'+i+'">✎</button>'
+  +'<button class="sm" data-act="dnsupdel" data-side="'+side+'" data-i="'+i+'">🗑</button></div></div>';
+}
+function dnsPage(){
+ if(!S.dns){loadV2DNS();return '<div class="card"><div class="empty">正在读取 DNS 配置…</div></div>'}
+ var d=dnsD(),dirs=d.dir_ups||[],proxies=d.proxy_ups||[],rules=d.rules||[],rws=d.rewrites||[],flts=d.filters||[],allow=d.allow||[];
+ var core=(S.dns&&S.dns.core)||'',h='';
+ if(core==='sing-box'){
+  h+='<div class="card" style="margin-bottom:12px"><h3>当前内核 sing-box<span class="r"><span class="badge y">两项不支持</span></span></h3>'
+   +'<div class="mini">sing-box 没有 hosts 段，<b>DNS 重写</b>不生效；FakeIP 由 sing-box 的 inbound 实现，这里只对 mihomo 生效。其余上游、指定域名、过滤名单两个内核都按同一份配置下发。</div></div>';
+ }
+ h+='<div class="card" style="margin-bottom:12px"><h3>DNS 劫持<span class="r"><button class="pri sm" data-act="dnsapply">保存并生效</button></span></h3>'
+  +'<div class="flex"><span class="sect" style="margin:0;min-width:96px">DNS 端口</span><input id="dnsPort" type="number" value="'+esc(d.port||7853)+'" style="width:110px"><span class="mini">内核自己监听，默认 7853</span></div>'
+  +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0;min-width:96px">防火墙劫持</span>'
+  +'<select id="dnsHijack" style="min-width:150px"><option value="1"'+(d.hijack?' selected':'')+'>启用（拦 53 端口）</option><option value="0"'+(d.hijack?'':' selected')+'>禁用</option></select>'
+  +'<span class="mini">启用后，局域网设备把 DNS 指向路由器就走这里</span></div>'
+  +'<div class="row" style="margin-top:10px"><div><div class="name">FakeIP</div><div class="sub">域名先返回 198.18.x.x 的假地址，连接时再按域名分流，避免先解析再判断导致走错出口。</div></div>'
+  +'<div class="right">'+dnsSw('fake_ip',!!d.fake_ip)+'</div></div>'
+  +'<div class="flex"><span class="sect" style="margin:0;min-width:96px">FakeIP 网段</span><input id="dnsCidr" type="text" value="'+esc(d.fake_cidr||'198.18.0.0/16')+'" style="width:190px">'
+  +'<button class="sm" data-act="dnscidr">保存网段</button></div>'
+  +'<div class="row" style="margin-top:10px"><div><div class="name">监听 DNS 53 端口</div><div class="sub">直接在本机 53 端口开 DNS 服务；如果 53 被 dnsmasq 占着，改用上面的劫持方式。</div></div>'
+  +'<div class="right">'+dnsSw('listen_53',!!d.listen_53)+'</div></div></div>';
+
+ /* DNS 上游 */
+ h+='<div class="card" style="margin-bottom:12px"><h3>DNS 上游<span class="r"><button class="pri sm" data-act="dnsupnew" data-side="direct">+ 添加 DNS</button></span></h3>'
+  +'<div class="mini">国内域名走「直连 DNS」，被代理的域名走「代理 DNS」，两条链路互不干扰；上游列表按顺序依次尝试。</div>'
+  +'<div class="chips" style="margin-top:10px"><span class="chip"><b>路由器在</b> 中国大陆</span>'
+  +'<button class="sm" data-act="dnspreset" data-r="cn">国内常用</button>'
+  +'<button class="sm" data-act="dnspreset" data-r="ww">境外常用</button></div>';
+ h+='<div class="sect" style="margin-top:12px">直连 DNS</div>';
+ if(!dirs.length){h+='<div class="empty">还没有直连上游</div>'}else{dirs.forEach(function(u,i){h+=dnsUpRow(u,'direct',i)})}
+ h+='<div class="sect" style="margin-top:12px">代理 DNS</div>';
+ if(!proxies.length){h+='<div class="empty">还没有代理上游</div>'}else{proxies.forEach(function(u,i){h+=dnsUpRow(u,'proxy',i)})}
+ h+='</div>';
+
+ /* 指定域名 DNS */
+ h+='<div class="card" style="margin-bottom:12px"><h3>指定域名 DNS<span class="r">'
+  +(d.rules_on?'<span class="badge g">生效</span>':'<span class="badge">已关闭</span>')+dnsSw('rules_on',!!d.rules_on)
+  +'<button class="pri sm" data-act="dnsrulenew">+</button></span></h3>'
+  +'<div class="mini">为特定域名或通配子域指定直连上游 DNS，匹配后不再进入 FakeIP 或全局代理 DNS。</div>';
+ if(!rules.length){h+='<div class="empty" style="margin-top:10px">还没有指定域名规则</div>'}
+ rules.forEach(function(r){
+  var mt=r.match==='domain'?'精确':(r.match==='keyword'?'关键词':'后缀含子域');
+  h+='<div class="row"><div><div class="name mono">'+esc((r.values||[]).join(', '))+' <span class="badge">'+mt+'</span></div>'
+   +'<div class="sub">上游 '+(r.ups||[]).map(function(u){return esc(dnsUpText(u))}).join(' · ')+(r.note?(' · '+esc(r.note)):'')+'</div></div>'
+   +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="dnsruleedit" data-id="'+esc(r.id)+'">✎</button>'
+   +'<button class="sm" data-act="dnsruledel" data-id="'+esc(r.id)+'">🗑</button></div></div>';
+ });
+ h+='</div>';
+
+ /* DNS 重写 */
+ h+='<div class="card" style="margin-bottom:12px"><h3>DNS 重写<span class="r">'
+  +(d.rewrites_on?'<span class="badge g">生效</span>':'<span class="badge">已关闭</span>')+dnsSw('rewrites_on',!!d.rewrites_on)
+  +'<button class="pri sm" data-act="dnsrwnew">+</button></span></h3>'
+  +'<div class="mini">把某个域名的查询改写成另一个域名或固定 IP，适合内网服务、镜像加速这类场景。</div>';
+ if(!rws.length){h+='<div class="empty" style="margin-top:10px">还没有重写规则</div>'}
+ rws.forEach(function(w,i){
+  h+='<div class="row"><div><div class="name mono">'+esc(w.from)+' <span class="badge">→</span> '+esc(w.to)+'</div>'
+   +'<div class="sub">'+(w.mode==='ip'?'固定 IP':'改写成域名')+'</div></div>'
+   +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="dnsrwedit" data-i="'+i+'">✎</button>'
+   +'<button class="sm" data-act="dnsrwdel" data-i="'+i+'">🗑</button></div></div>';
+ });
+ h+='</div>';
+
+ /* 域名过滤 */
+ h+='<div class="card" style="margin-bottom:12px"><h3>域名过滤<span class="r">'
+  +(d.filter_on?'<span class="badge g">生效</span>':'<span class="badge">已关闭</span>')+dnsSw('filter_on',!!d.filter_on)
+  +'<button class="pri sm" data-act="dnsfltnew">+</button></span></h3>'
+  +'<div class="mini">订阅广告 / 追踪名单，命中的域名直接拒绝，两个内核都支持；名单会下载成本地文件，定时更新。</div>';
+ if(!flts.length){h+='<div class="empty" style="margin-top:10px">还没有过滤名单</div>'}
+ flts.forEach(function(f){
+  var files=((S.dns&&S.dns.files)||{})[f.id]||{};
+  h+='<div class="row"><div><div class="name">'+esc(f.name||'名单')+' '+(f.on?'<span class="badge g">启用</span>':'<span class="badge">停用</span>')
+   +' <span class="badge">'+esc(f.count||0)+' 条</span></div>'
+   +'<div class="sub mono" style="word-break:break-all">'+esc(f.url)+'</div>'
+   +'<div class="mini">'+(f.updated?('上次更新 '+esc(f.updated)):'还没下载过')+(files.size?(' · 本地 '+Math.round(files.size/1024)+' KB'):'')+(f.err?(' · '+esc(f.err)):'')+'</div></div>'
+   +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="dnsfltprev" data-id="'+esc(f.id)+'">预览</button>'
+   +'<button class="sm" data-act="dnsfltfetch" data-id="'+esc(f.id)+'">刷新</button>'
+   +'<button class="sm" data-act="dnsfltedit" data-id="'+esc(f.id)+'">编辑</button>'
+   +'<button class="sm" data-act="dnsfltdel" data-id="'+esc(f.id)+'">删除</button></div></div>';
+ });
+ h+='<div class="row" style="margin-top:6px"><div><div class="name">自动更新</div><div class="sub">按下面的周期在后台重新拉取所有启用的名单。</div></div>'
+  +'<div class="right">'+dnsSw('filter_auto',!!d.filter_auto)+'</div></div>'
+  +'<div class="flex"><span class="mini">每</span><input id="dnsFdays" type="number" value="'+esc(d.filter_days||1)+'" style="width:70px"><span class="mini">天，在</span>'
+  +'<input id="dnsFtime" type="text" value="'+esc(d.filter_time||'04:00')+'" style="width:90px"><button class="sm" data-act="dnsfltauto">保存周期</button></div>'
+  +'<div class="sect" style="margin-top:12px"><button class="sm" data-act="dnsallowopen">放行域名 ('+allow.length+')</button></div>';
+ if(S.dnsAllow){
+  h+='<div class="flex" style="margin-top:6px"><input id="dnsAllowIn" type="text" placeholder="例如 apple.com" style="flex:1;min-width:160px"><button class="sm" data-act="dnsallowadd">添加</button></div>';
+  allow.forEach(function(a,i){h+='<div class="chips" style="margin-top:6px"><span class="chip mono">'+esc(a)+' <button class="sm" data-act="dnsallowdel" data-i="'+i+'">✕</button></span></div>'});
+ }
+ h+='</div>';
+
+ /* 解析查询 */
+ h+='<div class="card"><h3>域名解析查询<span class="r"><button class="sm" data-act="dnsqrefresh">刷新</button></span></h3>'
+  +'<div class="flex"><input id="dnsQ" type="text" placeholder="搜索域名" style="flex:1;min-width:160px">'
+  +'<select id="dnsQf" style="min-width:120px"><option>全部结果</option><option>已拦截</option><option>已重写</option><option>FakeIP</option></select></div>'
+  +'<div class="empty" style="margin-top:10px">当前内核日志不输出逐条解析流水（info 级别只记连接），这里暂无记录。'
+  +'要看完整流水，可在内核配置里把日志级别调到 debug。</div>'
+  +'<div class="mini" style="margin-top:6px">最近 24 小时最多 20000 条 · 每页 10 行的表格在接入流水源后启用</div></div>';
+ return h;
+}
+function dnsUpModal(side,i){
+ var d=dnsD(),arr=(side==='proxy'?(d.proxy_ups||[]):(d.dir_ups||[]));
+ var u=(i>=0&&arr[i])?arr[i]:{proto:'udp',addr:'',port:0};
+ DNSM.side=side;DNSM.idx=(i>=0?i:-1);DNSM.proto=u.proto||'udp';DNSM.addr=u.addr||'';DNSM.port=u.port||0;
+ var h='<h3>'+(i>=0?'编辑 DNS 上游':'添加 DNS 上游')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">用在哪一侧</div><div class="flex">'
+  +'<button class="sm'+(side==='direct'?' pri':'')+'" data-act="dnsupside" data-s="direct">直连 DNS</button>'
+  +'<button class="sm'+(side==='proxy'?' pri':'')+'" data-act="dnsupside" data-s="proxy">代理 DNS</button></div>'
+  +'<div class="sect">上游 DNS</div><input id="dnsuAddr" type="text" value="'+esc(DNSM.addr)+'" placeholder="223.5.5.5 或 https://1.1.1.1/dns-query" style="width:100%">'
+  +'<div class="sect">协议</div><select id="dnsuProto" style="min-width:140px">'
+  +['udp','tcp','doh','dot'].map(function(p){return '<option value="'+p+'"'+(DNSM.proto===p?' selected':'')+'>'+dnsProtoName(p)+'</option>'}).join('')+'</select>'
+  +'<div class="sect">端口</div><div class="flex"><button class="sm" data-act="dnsuport" data-d="-1">－</button>'
+  +'<input id="dnsuPort" type="number" value="'+esc(DNSM.port||0)+'" style="width:110px" placeholder="0 = 按协议默认">'
+  +'<button class="sm" data-act="dnsuport" data-d="1">＋</button><span class="mini">UDP/TCP/DoT 默认 53，DoH 默认 443</span></div>'
+  +'<div class="flex" style="margin-top:12px"><button class="sm" data-act="dnsutest">⚡ 测试</button><span class="mini" id="dnsuMsg"></span></div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="dnsusave">保存</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+function dnsRuleModal(id){
+ var d=dnsD(),arr=d.rules||[],r=(arr.filter(function(x){return x.id===id})[0])||{match:'suffix',values:[],ups:[],note:''};
+ DNSM.rid=id||'';DNSM.match=r.match||'suffix';DNSM.ups=JSON.parse(JSON.stringify(r.ups||[(d.dir_ups||[])[0]||{proto:'udp',addr:'223.5.5.5'}]));
+ var h='<h3>'+(id?'编辑指定域名 DNS':'添加指定域名 DNS')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">匹配方式</div><div class="flex">'
+  +'<button class="sm'+(DNSM.match==='domain'?' pri':'')+'" data-act="dnsrmatch" data-m="domain">精确域名</button>'
+  +'<button class="sm'+(DNSM.match==='suffix'?' pri':'')+'" data-act="dnsrmatch" data-m="suffix">后缀（含子域）</button>'
+  +'<button class="sm'+(DNSM.match==='keyword'?' pri':'')+'" data-act="dnsrmatch" data-m="keyword">关键词</button></div>'
+  +'<div class="sect">域名</div><textarea id="dnsrVal" rows="3" style="width:100%" placeholder="每行一个，例如 example.com">'+esc((r.values||[]).join('\n'))+'</textarea>'
+  +'<div class="sect">上游 DNS</div><div id="dnsrUps">'+dnsRuleUpRows()+'</div>'
+  +'<div class="flex" style="margin-top:8px"><button class="sm" data-act="dnsrupadd">+ 添加 DNS</button></div>'
+  +'<div class="sect">备注</div><input id="dnsrNote" type="text" value="'+esc(r.note||'')+'" placeholder="可选" style="width:100%">'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="dnsrsave" data-id="'+esc(id||'')+'">保存</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+function dnsRuleUpRows(){
+ if(!DNSM.ups.length)DNSM.ups=[{proto:'udp',addr:'',port:0}];
+ return DNSM.ups.map(function(u,i){
+  return '<div class="flex" style="margin-bottom:6px">'
+   +'<select data-rp="'+i+'" style="min-width:90px">'+['udp','tcp','doh','dot'].map(function(p){return '<option value="'+p+'"'+((u.proto||'udp')===p?' selected':'')+'>'+dnsProtoName(p)+'</option>'}).join('')+'</select>'
+   +'<input data-ra="'+i+'" type="text" value="'+esc(u.addr||'')+'" placeholder="地址" style="flex:1;min-width:120px">'
+   +'<input data-rport="'+i+'" type="number" value="'+esc(u.port||0)+'" placeholder="端口" style="width:90px">'
+   +(DNSM.ups.length>1?'<button class="sm" data-act="dnsrupdel" data-i="'+i+'">✕</button>':'')+'</div>';
+ }).join('');
+}
+function dnsRuleUpsRaw(){
+ var out=[];
+ DNSM.ups.forEach(function(u,i){
+  var a=document.querySelector('[data-ra="'+i+'"]'),p=document.querySelector('[data-rp="'+i+'"]'),pt=document.querySelector('[data-rport="'+i+'"]');
+  out.push({proto:p?p.value:'udp',addr:a?a.value.trim():'',port:pt?Number(pt.value||0):0});
+ });
+ return out;
+}
+function dnsRuleCollect(){
+ var vals=($('dnsrVal')?$('dnsrVal').value:'').split('\n').map(function(x){return x.trim()}).filter(Boolean);
+ return {values:vals,ups:dnsRuleUpsRaw().filter(function(u){return u.addr})};
+}
+function dnsRwModal(i){
+ var d=dnsD(),arr=d.rewrites||[],w=(i>=0&&arr[i])?arr[i]:{from:'',to:'',mode:'domain'};
+ DNSM.rwi=i;DNSM.rwmode=w.mode||'domain';
+ var h='<h3>'+(i>=0?'编辑 DNS 重写':'添加 DNS 重写')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">查询域名</div><input id="dnsrwFrom" type="text" value="'+esc(w.from)+'" placeholder="api.example.com" style="width:100%">'
+  +'<div class="sect">改写为</div><div class="flex">'
+  +'<button class="sm'+(DNSM.rwmode==='domain'?' pri':'')+'" data-act="dnsrwmode" data-m="domain">另一个域名</button>'
+  +'<button class="sm'+(DNSM.rwmode==='ip'?' pri':'')+'" data-act="dnsrwmode" data-m="ip">固定 IP</button></div>'
+  +'<div class="sect">目标</div><input id="dnsrwTo" type="text" value="'+esc(w.to)+'" placeholder="real.example.com 或 10.0.0.2" style="width:100%">'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="dnsrwsave" data-i="'+i+'">保存</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+function dnsFltModal(id){
+ var d=dnsD(),arr=d.filters||[],f=(arr.filter(function(x){return x.id===id})[0])||{name:'',url:''};
+ var h='<h3>'+(id?'编辑过滤名单':'添加过滤名单')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">名称</div><input id="dnsfName" type="text" value="'+esc(f.name||'')+'" placeholder="例如 广告拦截" style="width:100%">'
+  +'<div class="sect">名单网址</div><input id="dnsfUrl" type="text" value="'+esc(f.url||'')+'" placeholder="https://... 规则或域名列表" style="width:100%">'
+  +'<div class="mini" style="margin-top:6px">支持域名列表、hosts、dnsmasq、adblock 几种常见写法，下载后自动折成域名文本给内核用。</div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="dnsfsave" data-id="'+esc(id||'')+'">保存并下载</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+
 function renderSetting(){
  $('title').textContent='设置';
  $('topActions').innerHTML='';
@@ -1411,12 +1622,7 @@ function renderSetting(){
   html+='<div class="card"><h3>正在使用的设备<span class="r"><button class="sm" data-act="sharedev">刷新</button></span></h3>'
    +'<div id="shDevBox" class="mini">点「刷新」看当前连到这台设备的来源 IP。</div></div>';
  } else if(tab==='dns'){
-  loadSettings();
-  var d=(S.settings&&S.settings.dns)||{};
-  html+='<div class="card"><h3>DNS 上游</h3><div class="sect">直连 DNS</div><input id="dnsd" type="text" value="'+esc(d.direct||'223.5.5.5')+'" style="width:100%">'
-   +'<div class="sect">代理 DNS</div><input id="dnsp" type="text" value="'+esc(d.proxy||'1.1.1.1:53')+'" style="width:100%">'
-   +'<div class="flex" style="margin-top:10px"><button class="pri" data-act="saveDNS">保存并重启</button></div>'
-   +'<div class="hr"></div><div class="mini">TUN 地址 '+esc(((S.settings&&S.settings.tun)||{}).address||'-')+' · 栈 '+esc(((S.settings&&S.settings.tun)||{}).stack||'-')+' · MTU '+esc(((S.settings&&S.settings.tun)||{}).mtu||'-')+'</div></div>';
+  html+=dnsPage();
  } else if(tab==='panel'){
   loadV2();
   var u=v2ui(), sites=u.sites||[]; var geo=(S.v2&&S.v2.geo)||{};
@@ -1858,7 +2064,100 @@ function act(name,d,el){
  if(name==='delSub'){if(!confirm('删除这条订阅源？'))return;api('/api/subs','POST',{action:'del',id:d.id}).then(function(){return api('/api/subs')}).then(function(x){S.subs=x;renderSetting()}).catch(function(e){toast(e.message)});return}
  if(name==='saveLists'){var arr=function(id){return $(id).value.split('\n').map(function(s){return s.trim()}).filter(Boolean)};
   api('/api/settings','PUT',{lists:{direct_cidrs:arr('dcidr'),proxy_cidrs:arr('pcidr'),direct_domains:arr('ddom'),proxy_domains:arr('pdom')}}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
- if(name==='saveDNS'){api('/api/settings','PUT',{dns:{direct:$('dnsd').value.trim(),proxy:$('dnsp').value.trim()}}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='dnssw'){var kk=d.k,p2={};p2[kk]=!((dnsD()||{})[kk]);dnsSave(p2,false);return}
+ if(name==='dnsapply'){dnsSave({port:Number($('dnsPort').value||7853),hijack:$('dnsHijack').value==='1'},true);return}
+ if(name==='dnscidr'){dnsSave({fake_cidr:($('dnsCidr')?$('dnsCidr').value.trim():'')},true);return}
+ if(name==='dnspreset'){if(d.r==='cn'){dnsSave({dir_ups:[{proto:'udp',addr:'223.5.5.5'},{proto:'udp',addr:'119.29.29.29'}]},true)}else{dnsSave({proxy_ups:[{proto:'doh',addr:'https://1.1.1.1/dns-query'},{proto:'doh',addr:'https://dns.google/dns-query'}]},true)}return}
+ if(name==='dnsupnew'){dnsUpModal(d.side||'direct',-1);return}
+ if(name==='dnsupedit'){dnsUpModal(d.side,Number(d.i));return}
+ if(name==='dnsupside'){
+  DNSM.addr=$('dnsuAddr').value.trim();DNSM.proto=$('dnsuProto').value;DNSM.port=Number($('dnsuPort').value||0);
+  dnsUpModal(d.s,-1);return}
+ if(name==='dnsuport'){var pu=$('dnsuPort');var nv=Number(pu.value||0)+Number(d.d);if(nv<0)nv=0;pu.value=nv;return}
+ if(name==='dnsutest'){
+  var body={action:'up_test',up:{proto:$('dnsuProto').value,addr:$('dnsuAddr').value.trim(),port:Number($('dnsuPort').value||0)}};
+  if($('dnsuMsg'))$('dnsuMsg').textContent='测试中…';
+  dnsAct(body,function(r){if($('dnsuMsg'))$('dnsuMsg').textContent=r.ok?('可用 · '+r.ip+' · '+r.ms+' ms'):('不可用：'+(r.error||''))});return}
+ if(name==='dnsusave'){
+  var side=DNSM.side,idx=DNSM.idx,dd2=dnsD();
+  var key=side==='proxy'?'proxy_ups':'dir_ups';
+  var list=JSON.parse(JSON.stringify((side==='proxy'?dd2.proxy_ups:dd2.dir_ups)||[]));
+  var item={proto:$('dnsuProto').value,addr:$('dnsuAddr').value.trim(),port:Number($('dnsuPort').value||0)};
+  if(!item.addr){toast('先填上游地址');return}
+  if(idx>=0){list[idx]=item}else{list.push(item)}
+  var patch={};patch[key]=list;dnsSave(patch,true,function(){closeModal()});return}
+ if(name==='dnsupdel'){
+  var side3=d.side,i3=Number(d.i),dd3=dnsD(),key3=side3==='proxy'?'proxy_ups':'dir_ups';
+  var l3=JSON.parse(JSON.stringify((side3==='proxy'?dd3.proxy_ups:dd3.dir_ups)||[]));
+  if(!confirm('删除这条 DNS 上游？'))return;
+  l3.splice(i3,1);var p3={};p3[key3]=l3;dnsSave(p3,true);return}
+ if(name==='dnsuptest'){
+  var dd4=dnsD(),arr4=(d.side==='proxy'?dd4.proxy_ups:dd4.dir_ups)||[],u4=arr4[Number(d.i)];
+  if(!u4)return;
+  var box=$('upt_'+d.side+'_'+d.i);if(box)box.textContent='…';
+  dnsAct({action:'up_test',up:u4},function(r){var b=$('upt_'+d.side+'_'+d.i);if(b)b.textContent=r.ok?('✓ '+r.ms+' ms'):'✗';
+   toast(r.ok?('可用 · '+r.ip+' · '+r.ms+' ms'):('不可用：'+(r.error||'')))});return}
+ if(name==='dnsrulenew'){dnsRuleModal('');return}
+ if(name==='dnsruleedit'){dnsRuleModal(d.id);return}
+ if(name==='dnsrmatch'){DNSM.match=d.m;dnsRuleModal(DNSM.rid);return}
+ if(name==='dnsrupadd'){DNSM.ups=dnsRuleUpsRaw().concat([{proto:'udp',addr:'',port:0}]);if($('dnsrUps'))$('dnsrUps').innerHTML=dnsRuleUpRows();return}
+ if(name==='dnsrupdel'){var cc0=dnsRuleUpsRaw();cc0.splice(Number(d.i),1);DNSM.ups=cc0.length?cc0:[{proto:'udp',addr:'',port:0}];if($('dnsrUps'))$('dnsrUps').innerHTML=dnsRuleUpRows();return}
+ if(name==='dnsrsave'){
+  var col=dnsRuleCollect();if(!col.values.length){toast('先填域名');return}
+  if(!col.ups.length){toast('至少填一个上游 DNS');return}
+  var dd5=dnsD(),rs=JSON.parse(JSON.stringify(dd5.rules||[])),rid=d.id||'';var note=$('dnsrNote')?$('dnsrNote').value.trim():'';
+  if(rid){rs=rs.filter(function(x){return x.id!==rid})}
+  rs.push({id:rid,match:DNSM.match,values:col.values,ups:col.ups,note:note,on:true});
+  dnsSave({rules:rs,rules_on:true},true,function(){closeModal()});return}
+ if(name==='dnsruledel'){
+  if(!confirm('删除这条指定域名规则？'))return;
+  var dd6=dnsD(),rs6=(dd6.rules||[]).filter(function(x){return x.id!==d.id});
+  dnsSave({rules:rs6},true);return}
+ if(name==='dnsrwnew'){dnsRwModal(-1);return}
+ if(name==='dnsrwedit'){dnsRwModal(Number(d.i));return}
+ if(name==='dnsrwmode'){DNSM.to=$('dnsrwTo').value;DNSM.from=$('dnsrwFrom').value;DNSM.rwmode=d.m;dnsRwModal(DNSM.rwi);
+  if($('dnsrwTo'))$('dnsrwTo').value=DNSM.to;if($('dnsrwFrom'))$('dnsrwFrom').value=DNSM.from;return}
+ if(name==='dnsrwsave'){
+  var from=$('dnsrwFrom').value.trim(),to=$('dnsrwTo').value.trim();
+  if(!from||!to){toast('域名和目标都要填');return}
+  var dd7=dnsD(),rw=JSON.parse(JSON.stringify(dd7.rewrites||[])),i7=Number(d.i);
+  var it={from:from,to:to,mode:DNSM.rwmode,on:true};
+  if(i7>=0){rw[i7]=it}else{rw.push(it)}
+  dnsSave({rewrites:rw,rewrites_on:true},true,function(){closeModal()});return}
+ if(name==='dnsrwdel'){
+  if(!confirm('删除这条重写规则？'))return;
+  var dd8=dnsD(),rw8=JSON.parse(JSON.stringify(dd8.rewrites||[]));rw8.splice(Number(d.i),1);
+  dnsSave({rewrites:rw8},true);return}
+ if(name==='dnsfltnew'){dnsFltModal('');return}
+ if(name==='dnsfltedit'){dnsFltModal(d.id);return}
+ if(name==='dnsfsave'){
+  var fn=$('dnsfName').value.trim(),fu=$('dnsfUrl').value.trim();
+  if(!fu){toast('先填名单网址');return}
+  dnsAct({action:'filter_fetch',id:d.id||'',url:fu,name:fn},function(r){
+   if(!r.ok){toast('下载失败：'+(r.error||''));return}
+   toast('已下载 '+(r.filter&&r.filter.count||0)+' 条');closeModal();loadV2DNS();});return}
+ if(name==='dnsfltfetch'){
+  var ft=((dnsD().filters||[]).filter(function(x){return x.id===d.id})[0])||{};
+  toast('正在下载名单…');dnsAct({action:'filter_fetch',id:d.id,url:ft.url,name:ft.name},function(r){
+   if(!r.ok){toast('下载失败：'+(r.error||''));return}toast('已更新 '+(r.filter&&r.filter.count||0)+' 条');loadV2DNS();});return}
+ if(name==='dnsfltprev'){
+  dnsAct({action:'filter_preview',id:d.id,limit:60},function(r){
+   if(!r.ok){toast(r.error||'没有本地文件');return}
+   openModal('<h3>名单预览<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3><div class="mini mono" style="max-height:60vh;overflow:auto;white-space:pre-wrap">'+esc((r.lines||[]).join('\n'))+'</div>');});return}
+ if(name==='dnsfltdel'){
+  if(!confirm('删除这份过滤名单？本地文件会一起清掉吗？不会，仅从配置移除。'))return;
+  var dd9=dnsD(),fl9=(dd9.filters||[]).filter(function(x){return x.id!==d.id});
+  dnsSave({filters:fl9},true);return}
+ if(name==='dnsfltauto'){dnsSave({filter_days:Number($('dnsFdays').value||1),filter_time:$('dnsFtime').value.trim()},false);return}
+ if(name==='dnsallowopen'){S.dnsAllow=!S.dnsAllow;renderSetting();return}
+ if(name==='dnsallowadd'){
+  var av=($('dnsAllowIn')?$('dnsAllowIn').value.trim():'');if(!av)return;
+  var dd10=dnsD(),al=(dd10.allow||[]).slice();if(al.indexOf(av)<0)al.push(av);
+  dnsSave({allow:al},true);return}
+ if(name==='dnsallowdel'){
+  var dd11=dnsD(),al2=(dd11.allow||[]).slice();al2.splice(Number(d.i),1);
+  dnsSave({allow:al2},true);return}
+ if(name==='dnsqrefresh'){dnsAct({action:'query_log'},function(r){toast((r&&r.note)||'当前没有解析流水')});return}
  if(name==='saveName'){api('/api/settings','PUT',{panel_name:$('pname').value.trim()}).then(function(){toast('已保存');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='savePort'){api('/api/settings','PUT',{panel_port:Number($('pport').value)}).then(function(r){toast('端口已改，可能需要重启面板服务：'+(r&&r.message||''))}).catch(function(e){toast(e.message)});return}
  if(name==='savePwd'){api('/api/password','POST',{new:$('pwd').value}).then(function(){toast('密码已修改');$('pwd').value=''}).catch(function(e){toast(e.message)});return}

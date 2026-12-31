@@ -4,9 +4,11 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/qgao9957/opensingbox/internal/store"
@@ -159,42 +161,36 @@ func Build(s *store.Settings) (map[string]any, error) {
 		mtu = 9000
 	}
 
-	dnsDirect := s.DNS.Direct
-	if dnsDirect == "" {
-		dnsDirect = "223.5.5.5"
-	}
-	dnsProxy := s.DNS.Proxy
-	if dnsProxy == "" {
-		dnsProxy = "https://1.1.1.1/dns-query"
-	}
-
 	lists := s.Lists.Clean()
 
-	dnsRules := make([]any, 0, 4)
-	// 名单里的域名先用对应 DNS 解析，别让 fake-ip/国内 DNS 把判断带偏；
-	// 强制直连域名排在 geosite-cn 之前，保证它的解析也走直连 DNS。
-	if len(lists.DirectDomains) > 0 {
-		dnsRules = append(dnsRules, map[string]any{"domain_suffix": lists.DirectDomains, "server": "dns-direct"})
-	}
-	if len(lists.ProxyDomains) > 0 {
-		dnsRules = append(dnsRules, map[string]any{"domain_suffix": lists.ProxyDomains, "server": "dns-proxy"})
-	}
-	if mode == store.ModeRule {
-		dnsRules = append(dnsRules, map[string]any{"rule_set": []string{"geosite-cn"}, "server": "dns-direct"})
-	}
-	// 局域网名字和反向解析交给直连 DNS，不要送去代理 DNS
-	dnsRules = append(dnsRules, map[string]any{
-		"domain_suffix": []string{".lan", ".local", ".home.arpa", ".arpa", ".internal"},
-		"server":        "dns-direct",
-	})
-	dnsFinal := "dns-proxy"
-	if mode == store.ModeDirect {
-		dnsFinal = "dns-direct"
+	// DNS 上游 / 指定域名规则 / 过滤名单都交给 dnsconf.go 统一生成
+	dnsObj := singboxDNS(s, lists, proxyDetour(final))
+	dnsObj["strategy"] = "prefer_ipv4"
+	dnsRules, _ := dnsObj["rules"].([]any)
+	// 直连模式的兜底 DNS 跟着模式走（singboxDNS 已经处理，这里只保证 geosite 规则位置）
+	if mode != store.ModeRule {
+		kept := make([]any, 0, len(dnsRules))
+		for _, r := range dnsRules {
+			if m, ok := r.(map[string]any); ok {
+				if rs, has := m["rule_set"]; has {
+					if arr, ok2 := rs.([]string); ok2 && len(arr) == 1 && arr[0] == "geosite-cn" {
+						continue
+					}
+				}
+			}
+			kept = append(kept, r)
+		}
+		dnsRules = kept
+		dnsObj["rules"] = kept
 	}
 
 	routeRules := []any{
 		map[string]any{"action": "sniff"},
 		map[string]any{"protocol": "dns", "action": "hijack-dns"},
+	}
+	// 广告 / 追踪名单直接拒绝，判断顺序排在所有分流之前
+	for _, tag := range filterTags(s) {
+		routeRules = append(routeRules, map[string]any{"rule_set": []string{tag}, "action": "reject"})
 	}
 	// 名单优先于模式默认：直连模式不代理，名单也就不必再生效。
 	if mode != store.ModeDirect && !lists.Empty() {
@@ -307,20 +303,12 @@ func Build(s *store.Settings) (map[string]any, error) {
 			"timestamp": true,
 			"output":    store.CoreLogPath(),
 		},
-		"dns": map[string]any{
-			"servers": []any{
-				dnsServer("dns-direct", dnsDirect, "direct"),
-				dnsServer("dns-proxy", dnsProxy, proxyDetour(final)),
-			},
-			"rules":    dnsRules,
-			"final":    dnsFinal,
-			"strategy": "prefer_ipv4",
-		},
+		"dns":       dnsObj,
 		"inbounds":  inbounds,
 		"outbounds": outbounds,
 		"route": map[string]any{
 			"rules":                   routeRules,
-			"rule_set":                routeRuleSets(mode, needGlobal),
+			"rule_set":                routeRuleSets(s, mode, needGlobal),
 			"final":                   routeFinal,
 			"auto_detect_interface":   true,
 			"default_domain_resolver": "dns-direct",
@@ -503,11 +491,13 @@ func OrderedGroups(order []string) []TrafficGroup {
 	return out
 }
 
-func routeRuleSets(mode string, withGlobal bool) []any {
-	if store.NormalizeMode(mode) != store.ModeRule {
-		return []any{}
+func routeRuleSets(s *store.Settings, mode string, withGlobal bool) []any {
+	out := []any{}
+	if store.NormalizeMode(mode) == store.ModeRule {
+		out = append(out, ruleSets(withGlobal)...)
 	}
-	return ruleSets(withGlobal)
+	// 广告 / 追踪名单是本地文件，规则集要单独挂上
+	return append(out, singboxFilterRuleSets(s)...)
 }
 
 func proxyDetour(final string) string {
@@ -544,6 +534,14 @@ func dnsServer(tag, addr, detour string) map[string]any {
 	if i := strings.Index(rest, "/"); i >= 0 {
 		host, path = rest[:i], rest[i:]
 	}
+	// sing-box 的 server 字段只放主机名，端口单独用 server_port 给
+	port := 0
+	if h, p2, err := net.SplitHostPort(host); err == nil {
+		host = h
+		if n, err2 := strconv.Atoi(p2); err2 == nil {
+			port = n
+		}
+	}
 	obj := map[string]any{"tag": tag}
 	// detour 留空表示走默认出口；指向内置 direct 出站会被内核拒绝。
 	if detour != "" && detour != "direct" {
@@ -574,6 +572,9 @@ func dnsServer(tag, addr, detour string) map[string]any {
 	default:
 		obj["type"] = "udp"
 		obj["server"] = host
+	}
+	if port > 0 {
+		obj["server_port"] = port
 	}
 	return obj
 }
