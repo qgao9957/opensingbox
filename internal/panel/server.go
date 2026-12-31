@@ -105,6 +105,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v2/diag", sv.auth(sv.handleV2Diag))
 	mux.HandleFunc("/api/v2/apikeys", sv.auth(sv.handleAPIKeys))
 	mux.HandleFunc("/api/v2/audit", sv.auth(sv.handleAudit))
+	mux.HandleFunc("/api/v2/logs", sv.auth(sv.handleV2Logs))
 	mux.HandleFunc("/api/v2/chain", sv.auth(sv.handleV2Chain))
 	mux.HandleFunc("/api/v2/share", sv.auth(sv.handleV2Share))
 	mux.HandleFunc("/admin/v2", sv.handleAdmin)

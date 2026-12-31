@@ -694,6 +694,9 @@ func (sv *Server) handleConns(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"conns": []any{}, "running": false, "error": "内核没在运行"})
 		return
 	}
+	_ = sv.reload()
+	termNames := sv.settings().UI.TermNames
+
 	list := make([]map[string]any, 0, len(out.Connections))
 	for _, c := range out.Connections {
 		md := c.Metadata
@@ -716,6 +719,8 @@ func (sv *Server) handleConns(w http.ResponseWriter, r *http.Request) {
 			"network": str("network"),
 			"type":    str("type"),
 			"source":  str("sourceIP"),
+			"sname":   termNameOf(termNames, str("sourceIP")),
+			"mac":     termMacOf(str("sourceIP")),
 			"process": str("processPath"),
 			"chain":   chain,
 			"rule":    c.Rule,
@@ -803,4 +808,15 @@ func (sv *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 		return list[i]["score"].(int) > list[j]["score"].(int)
 	})
 	writeJSON(w, 200, map[string]any{"groups": list, "count": len(s.Nodes)})
+}
+
+// termNameOf / termMacOf 是 ResolveTermName 的薄封装，供连接列表与日志复用。
+func termNameOf(list []store.TermName, ip string) string {
+	n, _ := ResolveTermName(list, ip)
+	return n
+}
+
+func termMacOf(ip string) string {
+	_, m := ResolveTermName(nil, ip)
+	return m
 }

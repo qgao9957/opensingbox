@@ -437,6 +437,14 @@ type Ident struct {
 }
 
 // UIV2 是新版面板「前端面板 / 后端设置」两页的全部可持久化配置。
+// TermName 是「终端名称映射」的一条：
+// 把某种识别方式（MAC / 精确 IP / 网段 / eui64 / 正则）的地址映射成一个好认的名字。
+type TermName struct {
+	Type  string `json:"type"`  // mac / ip / cidr / eui64 / regex
+	Value string `json:"value"` // 值，按类型分别校验
+	Name  string `json:"name"`  // 显示名，如「客厅电视」
+}
+
 type UIV2 struct {
 	// 前端面板
 	Lang        string     `json:"lang"`
@@ -452,6 +460,7 @@ type UIV2 struct {
 	AutoProbe   bool       `json:"auto_probe"`   // 打开概览自动测速
 	ProbeInt    int        `json:"probe_int"`    // 自动测速间隔（秒）
 	CountDirect bool       `json:"count_direct"` // 流量洞察统计直连流量
+	TermNames   []TermName `json:"term_names"`   // 终端名称映射（连接页/日志页/概览共用）
 	DelayTh     [3]int     `json:"delay_th"`
 	BWTh        [3]int     `json:"bw_th"`
 	LoadTh      [2]int     `json:"load_th"`
@@ -657,6 +666,37 @@ func (u *UIV2) Normalize() {
 	if u.AutoUpdate.Time == "" {
 		u.AutoUpdate.Time = "04:00"
 	}
+	// 终端名称映射：去空白、去重、丢非法项，最多 200 条
+	if len(u.TermNames) > 0 {
+		seen := map[string]bool{}
+		out := make([]TermName, 0, len(u.TermNames))
+		for _, t := range u.TermNames {
+			t.Type = strings.ToLower(strings.TrimSpace(t.Type))
+			t.Value = strings.TrimSpace(t.Value)
+			t.Name = strings.TrimSpace(t.Name)
+			if t.Name == "" || t.Value == "" {
+				continue
+			}
+			switch t.Type {
+			case "mac":
+				t.Value = strings.ToLower(t.Value)
+			case "ip", "cidr", "eui64", "regex":
+			default:
+				continue
+			}
+			k := t.Type + "|" + t.Value
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, t)
+			if len(out) >= 200 {
+				break
+			}
+		}
+		u.TermNames = out
+	}
+
 }
 
 // Default 返回一份可以立即运行的默认设置。
