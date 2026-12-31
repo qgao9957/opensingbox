@@ -2,6 +2,18 @@
 
 ## 未发布
 
+- **修复：设置页整页被反复重绘导致点不动**（PC / 手机同样受影响）：
+  「订阅管理 / API / 后端设置」三个页签的加载器（`loadSubShares` / `loadAPI` / `loadUpd`）
+  拿到数据后无条件整页重绘，而重绘又会再拉一次数据，于是自己转圈：页面每秒重建几十次，
+  按钮刚渲染出来就被替换掉，点下去等于没反应，连接页的路由规则也一起被卷没。
+  现在改成「数据真的变了才重绘」（新增 `sameData` / `rrSet` 两个小工具），加载一次就停。
+- **修复：连接 → 路由规则一片空白**：`/api/config` 在 sing-box 下返回的是 JSON 对象，
+  `paintRules` 只按字符串处理，`JSON.parse(对象)` 抛错后走到 `txt.split` 直接 TypeError。
+  现在对象/字符串都吃：sing-box 读 `route.rules`，mihomo 顶层 `rules`，退化时再按行解析 YAML。
+- **打包 CI：SDK 下载改成续传多轮重试 + 备用镜像**：`downloads.openwrt.org` 对大包常中途掐断
+  （`curl: (18) transfer closed`），24.10.5 与 25.12.7 armsr 三个包因此一直失败、Release 里缺 ipk/apk；
+  现在先取远端大小，再按 `-C -` 续传最多 8 轮，镜像不通自动换 `mirror.sjtu.edu.cn`，失败时打印已下字节数。
+
 - **文档：补「6.1 从旧版本升上来要注意什么」**（`docs/install.md`）：DNS 由面板应答要保存一次、
   流水只留 3 分钟内存、老 API 密钥显示「重发」、命名规则默认关闭且改名会换标签，
   以及升级后三步核对命令（`opensingbox version` / `sub merge` / `config render`）。

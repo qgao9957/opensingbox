@@ -1014,12 +1014,24 @@ function chgSetModal(name){
 }
 function paintRules(txt){
  var box=$('routebox');if(!box)return;
- var rows=[];
- try{var cfg=JSON.parse(txt);var rules=((cfg.route||{}).rules)||[];
+ var rows=[], cfg=null, raw='';
+ if(txt&&typeof txt==='object'){cfg=txt}
+ else if(typeof txt==='string'){raw=txt;try{cfg=JSON.parse(txt)}catch(e){cfg=null}}
+ if(cfg&&cfg.route){
+  var rules=(cfg.route.rules)||[];
   rules.forEach(function(r,i){var parts=[];Object.keys(r).forEach(function(k){if(k==='outbound'||k==='action')return;var v=r[k];if(Array.isArray(v))parts.push(k+'='+v.slice(0,3).join(','));else parts.push(k+'='+v)});
    rows.push([i+1,parts.join(' '),r.outbound?('→ '+r.outbound):(r.action?('→ '+r.action):'')])});
- }catch(e){
-  txt.split('\n').forEach(function(line){var m=line.match(/^\s*-\s+(.*)$/);if(m&&(m[1].indexOf('DOMAIN')>=0||m[1].indexOf('IP-CIDR')>=0||m[1].indexOf('GEOIP')>=0||m[1].indexOf('RULE-SET')>=0)){var p=m[1].split(',');rows.push([rows.length+1,p.slice(0,-1).join(','),'→ '+p[p.length-1]])}});
+ } else if(cfg&&cfg.rules){
+  /* mihomo 的 yaml 里规则在顶层 rules */
+  (cfg.rules||[]).forEach(function(x,i){
+   var line='';
+   if(typeof x==='string')line=x;
+   else if(x&&x.type){line=x.type+(x.payload?','+[].concat(x.payload).join(','):'')+','+(x.proxy||x.outbound||'')}
+   if(!line)return;
+   var p=line.split(',');rows.push([i+1,p.slice(0,-1).join(','),'→ '+p[p.length-1]]);
+  });
+ } else if(raw){
+  raw.split('\n').forEach(function(line){var m=line.match(/^\s*-\s+(.*)$/);if(m&&(m[1].indexOf('DOMAIN')>=0||m[1].indexOf('IP-CIDR')>=0||m[1].indexOf('GEOIP')>=0||m[1].indexOf('RULE-SET')>=0||m[1].indexOf('DOMAIN-SUFFIX')>=0)){var p=m[1].split(',');rows.push([rows.length+1,p.slice(0,-1).join(','),'→ '+p[p.length-1]])}});
  }
  if(!rows.length){box.innerHTML='<div class="empty">配置里没有可展示的规则</div>';return}
  var h='<table><thead><tr><th style="width:44px">#</th><th>条件</th><th class="r">出站</th></tr></thead><tbody>';
@@ -1086,8 +1098,12 @@ function openTermModal(){
 
 /* ---------------- 设置 ---------------- */
 /* ---------------- 设置 → 订阅管理（含订阅分享） ---------------- */
+function sameData(a,b){try{return JSON.stringify(a==null?null:a)===JSON.stringify(b==null?null:b)}catch(e){return false}}
+/* 各页签的加载器只在数据真的变了才重绘整页：
+   否则「渲染 -> 拉数据 -> 再渲染」会自己转圈，页面一直重建，按钮点下去瞬间就被替换掉 */
+function rrSet(tab){return S.page==='setting'&&S.tab.set===tab}
 function loadSubShares(){
- api('/api/v2/subshare').then(function(d){S.shares=d;if(S.page==='setting'&&S.tab.set==='sub')renderSetting()}).catch(function(){});
+ api('/api/v2/subshare').then(function(d){var diff=!sameData(S.shares,d);S.shares=d;if(diff&&rrSet('sub'))renderSetting()}).catch(function(){});
 }
 function shModal(id){
  var list=((S.shares&&S.shares.subs)||[]);
@@ -1245,7 +1261,7 @@ function krow(name,desc,st,key){
   +'<button class="pri sm" data-act="updkernel" data-k="'+esc(key)+'">更新</button></div></div>';
 }
 function loadUpd(force){
- api('/api/update'+(force?'?force=1':'')).then(function(d){S.upd=d;if(S.page==='setting'&&S.tab.set==='core')renderSetting()}).catch(function(){});
+ api('/api/update'+(force?'?force=1':'')).then(function(d){var diff=!sameData(S.upd,d);S.upd=d;if((force||diff)&&rrSet('core'))renderSetting()}).catch(function(){});
 }
 function setStratSort(v){
  var cur=(S.strat&&S.strat.strategy)||{};
@@ -2225,8 +2241,9 @@ function loadAPI(){
   api('/api/v2/apikeys'),
   api('/api/v2/audit?q='+q+'&type='+ty+'&group='+gp+'&page='+(S.apiPage||1)+'&size=10')
  ]).then(function(r){
+  var diff=!sameData(S.api,r[0])||!sameData(S.audit,r[1]);
   S.api=r[0];S.audit=r[1];S.apiAt=Date.now();
-  if(S.page==='setting'&&S.tab.set==='api')renderSetting();
+  if(diff&&rrSet('api'))renderSetting();
  }).catch(function(e){toast(e.message)});
 }
 function setAudit(k,v){
