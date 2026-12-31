@@ -395,6 +395,7 @@ type Settings struct {
 	SubURL       string      `json:"sub_url"`
 	Subs         []SubSource `json:"subs"`
 	SubToken     string      `json:"sub_token"`
+	Shares       []SubShare  `json:"shares,omitempty"`
 	SubUpdated   string      `json:"sub_updated"`
 	Selected     string      `json:"selected"`
 	BalancePool  int         `json:"balance_pool"` // 负载均衡组里参与轮询的节点数（按测速取最快的 N 个）
@@ -437,6 +438,58 @@ type Ident struct {
 }
 
 // UIV2 是新版面板「前端面板 / 后端设置」两页的全部可持久化配置。
+// SubShare 是一条「订阅分享」：对外暴露一个 /sub/<token>，只放出选中的那几条订阅的节点。
+type SubShare struct {
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Sources []string `json:"sources"` // 订阅名；空表示全部
+	Token   string   `json:"token"`
+	Enabled bool     `json:"enabled"`
+	At      string   `json:"at"`
+}
+
+// AddShare 新建一条订阅分享，顺手生成口令。
+func (s *Settings) AddShare(name string, sources []string) *SubShare {
+	if strings.TrimSpace(name) == "" {
+		name = "分享"
+	}
+	sh := SubShare{ID: newID(), Name: strings.TrimSpace(name), Sources: sources, Token: randHex(16), Enabled: true,
+		At: time.Now().Format("2006-01-02 15:04")}
+	s.Shares = append(s.Shares, sh)
+	return &s.Shares[len(s.Shares)-1]
+}
+
+// FindShare 按 id 找一条分享（返回指针，改完记得 Save）。
+func (s *Settings) FindShare(id string) *SubShare {
+	for i := range s.Shares {
+		if s.Shares[i].ID == id {
+			return &s.Shares[i]
+		}
+	}
+	return nil
+}
+
+// RemoveShare 删掉一条分享。
+func (s *Settings) RemoveShare(id string) bool {
+	for i := range s.Shares {
+		if s.Shares[i].ID == id {
+			s.Shares = append(s.Shares[:i], s.Shares[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// ShareByToken 按对外口令找一条启用中的分享；没有就返回 nil。
+func (s *Settings) ShareByToken(token string) *SubShare {
+	for i := range s.Shares {
+		if s.Shares[i].Token == token && s.Shares[i].Enabled {
+			return &s.Shares[i]
+		}
+	}
+	return nil
+}
+
 // TermName 是「终端名称映射」的一条：
 // 把某种识别方式（MAC / 精确 IP / 网段 / eui64 / 正则）的地址映射成一个好认的名字。
 type TermName struct {
@@ -810,6 +863,9 @@ func (s *Settings) ResetSubToken() string {
 func (s *Settings) SubPath() string { return "/sub/" + s.SubToken }
 
 func newID() string { return randHex(4) }
+
+// RandHex 生成 n 字节随机数的十六进制串（面板的分享口令用）。
+func RandHex(n int) string { return randHex(n) }
 
 func randHex(n int) string {
 	b := make([]byte, n)

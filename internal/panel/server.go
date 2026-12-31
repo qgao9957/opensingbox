@@ -108,6 +108,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v2/logs", sv.auth(sv.handleV2Logs))
 	mux.HandleFunc("/api/v2/chain", sv.auth(sv.handleV2Chain))
 	mux.HandleFunc("/api/v2/share", sv.auth(sv.handleV2Share))
+	mux.HandleFunc("/api/v2/subshare", sv.auth(sv.handleV2SubShare))
 	mux.HandleFunc("/admin/v2", sv.handleAdmin)
 	mux.HandleFunc("/admin/classic", sv.handleClassic)
 	mux.HandleFunc("/api/config", sv.auth(sv.handleConfig))
@@ -758,6 +759,7 @@ func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
 		ID        string `json:"id"`
 		Name      string `json:"name"`
 		URL       string `json:"url"`
+		Text      string `json:"text"`
 		NoRestart bool   `json:"no_restart"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -816,6 +818,45 @@ func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, resp)
 
+	case "links":
+		raw := strings.TrimSpace(req.Text)
+		if raw == "" {
+			writeJSON(w, 400, map[string]any{"error": "先粘贴节点或整段配置"})
+			return
+		}
+		res := sub.Parse(raw)
+		if res == nil || len(res.Nodes) == 0 {
+			writeJSON(w, 400, map[string]any{"error": "没解析出节点，检查一下格式"})
+			return
+		}
+		name := orDefaultStr(strings.TrimSpace(req.Name), "手动节点")
+		have := map[string]bool{}
+		for _, n := range s.Nodes {
+			have[n.Tag] = true
+		}
+		added := 0
+		for _, n := range res.Nodes {
+			n.Source = name
+			if have[n.Tag] {
+				continue
+			}
+			have[n.Tag] = true
+			s.Nodes = append(s.Nodes, n)
+			added++
+		}
+		if err := s.Save(); err != nil {
+			writeJSON(w, 500, map[string]any{"error": err.Error()})
+			return
+		}
+		resp := map[string]any{"ok": true, "added": added, "nodes": len(s.Nodes)}
+		if err := sv.applyCore(); err != nil {
+			resp["warn"] = "已保存，但立即生效失败：" + err.Error()
+			resp["live"] = false
+		} else {
+			resp["live"] = true
+		}
+		writeJSON(w, 200, resp)
+
 	case "reset_token":
 		s.ResetSubToken()
 		if err := s.Save(); err != nil {
@@ -836,9 +877,17 @@ func (sv *Server) handleSubs(w http.ResponseWriter, r *http.Request) {
 func (sv *Server) handleSubFeed(w http.ResponseWriter, r *http.Request) {
 	s := sv.settings()
 	token := strings.Trim(strings.TrimPrefix(r.URL.Path, "/sub/"), "/")
-	if s.SubToken == "" || token == "" || token != s.SubToken {
-		http.NotFound(w, r)
-		return
+	var share *store.SubShare
+	if token == "" || s.SubToken == "" || token != s.SubToken {
+		share = s.ShareByToken(token)
+		if share == nil {
+			http.NotFound(w, r)
+			return
+		}
+		// 分享地址只放出被选中的那几条订阅的节点
+		cp := *s
+		cp.Nodes = shareNodes(s, share)
+		s = &cp
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Profile-Update-Interval", "24")

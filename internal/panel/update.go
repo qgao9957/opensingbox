@@ -463,11 +463,12 @@ func (sv *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 
 func (sv *Server) handleUpdateRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Panel   bool   `json:"panel"`
-		Core    bool   `json:"core"`
-		Version string `json:"version"`
-		Mirror  string `json:"mirror"`
-		Force   bool   `json:"force"`
+		Panel    bool   `json:"panel"`
+		Core     bool   `json:"core"`
+		CoreName string `json:"core_name"`
+		Version  string `json:"version"`
+		Mirror   string `json:"mirror"`
+		Force    bool   `json:"force"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "请求格式错误"})
@@ -499,9 +500,22 @@ func (sv *Server) handleUpdateRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Core {
-		logf("内核更新到本面板配套版本：sing-box %s / mihomo %s", core.SingBoxVersion, core.MihomoVersion)
+		which := strings.TrimSpace(req.CoreName)
+		// 前端传的是 singbox / mihomo，这里统一成内核常量名
+		if which == "singbox" || which == store.CoreSingBox {
+			which = store.CoreSingBox
+		} else if which == store.CoreMihomo {
+			which = store.CoreMihomo
+		} else {
+			which = "both"
+		}
+		if which == "both" {
+			logf("内核更新到本面板配套版本：sing-box %s / mihomo %s", core.SingBoxVersion, core.MihomoVersion)
+		} else {
+			logf("只更新 %s 内核", which)
+		}
 		problems, err := core.FetchCore(core.FetchOptions{
-			Core:   "both",
+			Core:   which,
 			Force:  true,
 			Mirror: mirror,
 			Log:    func(s string) { logf("%s", s) },

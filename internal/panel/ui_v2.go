@@ -84,6 +84,10 @@ main{flex:1;min-width:0;padding:14px 16px 80px}
 .tab.on{background:#1f3b30;border-color:#2f6a53;color:#7ff0bd}
 .row{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card2);margin-bottom:8px;flex-wrap:wrap}
 .row .name{font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card2);color:var(--txt)}
+.chip b{font-weight:600;color:var(--mut)}
+@media (max-width:640px){.chips{gap:5px}.chip{font-size:11.5px;padding:3px 8px}.mhide{display:none!important}}
 .row .sub{font-size:11.5px;color:var(--mut)}
 .row .right{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 select,input,button,textarea{font-family:inherit;font-size:12.5px}
@@ -105,6 +109,18 @@ button.sm{padding:4px 8px;font-size:11.5px}
 .badge.y{color:#ffd68a;border-color:#6b5525;background:#2a2315}
 .badge.r{color:#ffb3b8;border-color:#6b2b30;background:#2a1719}
 .term{font-weight:600;font-size:12.5px;line-height:1.3}
+.modal h3{display:flex;align-items:center;gap:8px}
+.modal h3 .r{margin-left:auto}
+.shrow{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0}
+.shrow:first-of-type{border-top:0}
+.subcard{border:1px solid var(--line);border-radius:var(--rad);padding:12px;margin-bottom:10px;background:var(--card2)}
+.subcard.off{opacity:.55}
+.shead{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
+.shead .r{margin-left:auto}
+.sfoot{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.picklist{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.pick{display:flex;align-items:center;gap:8px;font-size:13px}
+@media (max-width:640px){.shrow{flex-direction:column}.shrow .right{white-space:normal}}
 .pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
 .pcard{background:var(--card);border:1px solid var(--line);border-radius:var(--rad);padding:12px;cursor:pointer;transition:border-color .15s}
 .pcard:hover{border-color:#2b6a54}
@@ -295,7 +311,7 @@ html[data-theme=light] .toast{background:#16202c;border-color:#2b3a4a;color:#e9e
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1,chain:null,share:null,logQ:'',logLevel:'info',pxy:'',pxyQ:'',cexp:'',csub:'none'};
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1,chain:null,share:null,logQ:'',logLevel:'info',pxy:'',pxyQ:'',cexp:'',csub:'none',shares:null,shop:false,subtab:'sub'};
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
@@ -1067,6 +1083,135 @@ function openTermModal(){
 }
 
 /* ---------------- 设置 ---------------- */
+/* ---------------- 设置 → 订阅管理（含订阅分享） ---------------- */
+function loadSubShares(){
+ api('/api/v2/subshare').then(function(d){S.shares=d;if(S.page==='setting'&&S.tab.set==='sub')renderSetting()}).catch(function(){});
+}
+function shModal(id){
+ var list=((S.shares&&S.shares.subs)||[]);
+ var sh=id?(((S.shares&&S.shares.shares)||[]).filter(function(x){return x.id===id})[0]||{}):{};
+ var picked=sh.sources||[];
+ var h='<h3>'+(id?'编辑分享':'新增订阅分享')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">标题</div><input id="shname" type="text" value="'+esc(sh.name||'')+'" placeholder="例如 给朋友用" style="width:100%">'
+  +'<div class="sect">包含哪些订阅（都不勾 = 全部）</div><div class="picklist">';
+ if(!list.length)h+='<div class="empty">还没有订阅可分享</div>';
+ list.forEach(function(x){
+  h+='<label class="pick"><input type="checkbox" data-sub="'+esc(x.name)+'"'+(picked.indexOf(x.name)>=0?' checked':'')+'> <span>'+esc(x.name)+'</span> <span class="mini">'+x.nodes+' 节点</span></label>';
+ });
+ h+='</div><div class="mini" style="margin-top:6px">保存后会自动生成一条 /sub/&lt;口令&gt; 地址，面板里能复制，也能直接喂给客户端。</div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="shsave" data-id="'+esc(id||'')+'">保存</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+function openAddSub(){
+ var h='<h3>添加订阅或节点<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="tabs2">'+[['login','登录'],['sub','订阅'],['node','节点']].map(function(t){return '<button class="tab2'+((S.subtab||'sub')===t[0]?' on':'')+'" data-act="subtab" data-s="'+t[0]+'">'+t[1]+'</button>'}).join('')+'</div><div id="subform"></div>';
+ openModal(h);paintSubForm();
+}
+function paintSubForm(){
+ var box=$('subform');if(!box)return;
+ var t=S.subtab||'sub';
+ if(t==='login'){
+  box.innerHTML='<div class="mini">机场账号登录（Xboard / V2Board）这一版先不做。请用「订阅」把机场给你的订阅链接粘进来，效果一样，而且不用把账号密码存在路由器上。</div>';
+  return;
+ }
+ if(t==='sub'){
+  box.innerHTML='<div class="sect">名称</div><input id="sname" type="text" placeholder="例如 主力机场" style="width:100%">'
+   +'<div class="sect">订阅链接（一行一个，多条会合并）</div><textarea id="surls" rows="4" placeholder="https://…/sub?token=xxx" style="width:100%"></textarea>'
+   +'<div class="mini">支持内网与本机地址，不校验 https 证书。</div>'
+   +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="subaddmulti">添加并合并</button><button data-act="closemodal">取消</button></div>';
+  return;
+ }
+ box.innerHTML='<div class="sect">名称</div><input id="nname" type="text" placeholder="例如 手动节点" style="width:100%">'
+  +'<div class="sect">节点内容</div><textarea id="ntext" rows="6" placeholder="ss://  trojan://  hysteria2://  vless://  socks5://，或整段 Clash / sing-box 配置" style="width:100%"></textarea>'
+  +'<div class="mini">同名节点会被跳过，不会重复加。</div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="nodeadd">导入</button><button data-act="closemodal">取消</button></div>';
+}
+/* ---------------- 设置 → 出站 / 目标分流 / 终端分流 / 后端 ---------------- */
+function orow(title,sub,val,cur){
+ var manual=(['auto','balance','direct','follow','reject'].indexOf(cur)<0);
+ var on=(val==='manual')?manual:(cur===val);
+ return '<div class="row"><div><div class="name">'+esc(title)+'</div><div class="sub">'+esc(sub)+'</div></div>'
+  +'<div class="right">'+(on?'<span class="badge g">当前</span>':'<button class="sm" data-act="setglobal" data-v="'+esc(val)+'">设为默认</button>')+'</div></div>';
+}
+function outBadge(v){
+ if(v==='reject')return '<span class="badge r">拒绝</span>';
+ if(v==='direct')return '<span class="badge y">直连</span>';
+ if(v==='auto'||v==='balance')return '<span class="badge g">'+esc(outLabel(v))+'</span>';
+ if(!v||v==='follow')return '<span class="badge">跟随默认</span>';
+ return '<span class="badge">'+esc(v)+'</span>';
+}
+function krow(name,desc,st,key){
+ var ins=st.installed||'',tgt=st.target||'';
+ var need=!!(tgt&&ins&&String(ins).replace(/^v/,'')!==String(tgt).replace(/^v/,''));
+ return '<div class="row"><div><div class="name">'+esc(name)+' <span class="badge">'+esc(ins||'未安装')+'</span>'
+  +(!ins?'':' '+(need?'<span class="badge y">可更新到 '+esc(tgt)+'</span>':'<span class="badge g">已最新</span>'))+'</div>'
+  +'<div class="sub">'+esc(desc)+' · 配套版本 '+esc(tgt||'—')+'</div></div>'
+  +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="updchk">检测</button>'
+  +'<button class="pri sm" data-act="updkernel" data-k="'+esc(key)+'">更新</button></div></div>';
+}
+function loadUpd(force){
+ api('/api/update'+(force?'?force=1':'')).then(function(d){S.upd=d;if(S.page==='setting'&&S.tab.set==='core')renderSetting()}).catch(function(){});
+}
+function setStratSort(v){
+ var cur=(S.strat&&S.strat.strategy)||{};
+ api('/api/traffic/prefs','POST',{strategy:{sort:v,group_by_sub:!!cur.group_by_sub,card_width:cur.card_width||155,order:(S.strat&&S.strat.order)||[],rule:(S.strat&&S.strat.rule)||[]}})
+  .then(function(d){S.strat=d||S.strat;toast('已按'+({default:'默认顺序',name:'名称',rules:'规则条数',route:'当前出口'}[v]||v)+'排序');renderSetting()})
+  .catch(function(e){toast(e.message)});
+}
+function devModal(cidr){
+ var l=(S.settings&&S.settings.lists)||{}, lim=(S.settings&&S.settings.limits)||{}, trs=lim.rules||[];
+ var mode='',limr=null,nm='';
+ if(cidr){
+  if((l.direct_cidrs||[]).indexOf(cidr)>=0)mode='direct';
+  if((l.proxy_cidrs||[]).indexOf(cidr)>=0)mode='proxy';
+  limr=(trs.filter(function(x){return x.cidr===cidr})[0])||null;
+  ((S.settings&&S.settings.ui&&S.settings.ui.term_names)||[]).forEach(function(t){if(t.value===cidr)nm=t.name});
+ }
+ var h='<h3>'+(cidr?'终端分流 · '+esc(cidr):'添加终端规则')+'<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="sect">终端名称（可留空）</div><input id="dvName" type="text" value="'+esc(nm)+'" placeholder="例如 客厅电视" style="width:100%">'
+  +'<div class="sect">地址（单台 IP 或网段）</div><input id="dvCidr" type="text" value="'+esc(cidr||'')+'" placeholder="192.168.1.23 或 192.168.1.0/24"'+(cidr?' readonly':'')+' style="width:100%">'
+  +'<div class="sect">怎么走</div><div class="flex">'
+  +'<button class="sm'+(mode==='proxy'?' pri':'')+'" data-act="dvmode" data-m="proxy">强制走代理</button>'
+  +'<button class="sm'+(mode==='direct'?' pri':'')+'" data-act="dvmode" data-m="direct">强制直连</button>'
+  +'<button class="sm'+(mode===''?' pri':'')+'" data-act="dvmode" data-m="">按默认出口</button></div>'
+  +'<div class="sect">限速（kbit/s，0 = 不限）</div><div class="flex">'
+  +'<span class="mini">下行</span><input id="dvDown" type="number" value="'+esc(limr?limr.down:0)+'" style="width:110px">'
+  +'<span class="mini">上行</span><input id="dvUp" type="number" value="'+esc(limr?limr.up:0)+'" style="width:110px"></div>'
+  +'<div class="mini" style="margin-top:6px">限速走 tc/HTB，按来源 IP 生效；一台设备可以既走代理又限速。</div>'
+  +'<div class="flex" style="margin-top:14px"><button class="pri" data-act="devsave" data-cidr="'+esc(cidr||'')+'" data-mode="'+esc(mode)+'">保存</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
+}
+function devSave(el){
+ var cidr=($('dvCidr')?$('dvCidr').value.trim():''),nm=($('dvName')?$('dvName').value.trim():'');
+ var mode=el.dataset.mode||'',down=Number($('dvDown')?$('dvDown').value:0)||0,up=Number($('dvUp')?$('dvUp').value:0)||0;
+ if(!cidr){toast('先填地址');return}
+ var l=JSON.parse(JSON.stringify((S.settings&&S.settings.lists)||{})),lim=JSON.parse(JSON.stringify((S.settings&&S.settings.limits)||{rules:[]}));
+ l.direct_cidrs=(l.direct_cidrs||[]).filter(function(x){return x!==cidr});
+ l.proxy_cidrs=(l.proxy_cidrs||[]).filter(function(x){return x!==cidr});
+ if(mode==='direct')l.direct_cidrs.push(cidr);
+ if(mode==='proxy')l.proxy_cidrs.push(cidr);
+ lim.rules=(lim.rules||[]).filter(function(x){return x.cidr!==cidr});
+ if(down>0||up>0)lim.rules.push({cidr:cidr,down:down,up:up});
+ var names=(((S.settings&&S.settings.ui)||{}).term_names||[]).filter(function(t){return t.value!==cidr});
+ if(nm)names.push({type:cidr.indexOf('/')>=0?'cidr':'ip',value:cidr,name:nm});
+ api('/api/settings','PUT',{lists:l,limits:lim}).then(function(){
+  return api('/api/v2/settings','PUT',{ui:{term_names:names}});
+ }).then(function(){toast('已保存，内核重载配置');closeModal();return api('/api/settings')})
+  .then(function(d){S.settings=d;loadV2();renderSetting()})
+  .catch(function(e){toast('保存失败：'+e.message)});
+}
+function devDel(cidr){
+ if(!confirm('移除 '+cidr+' 的分流和限速？'))return;
+ var l=JSON.parse(JSON.stringify((S.settings&&S.settings.lists)||{})),lim=JSON.parse(JSON.stringify((S.settings&&S.settings.limits)||{rules:[]}));
+ l.direct_cidrs=(l.direct_cidrs||[]).filter(function(x){return x!==cidr});
+ l.proxy_cidrs=(l.proxy_cidrs||[]).filter(function(x){return x!==cidr});
+ lim.rules=(lim.rules||[]).filter(function(x){return x.cidr!==cidr});
+ var names=(((S.settings&&S.settings.ui)||{}).term_names||[]).filter(function(x){return x.value!==cidr});
+ api('/api/settings','PUT',{lists:l,limits:lim}).then(function(){return api('/api/v2/settings','PUT',{ui:{term_names:names}})})
+  .then(function(){toast('已移除');return api('/api/settings')})
+  .then(function(d){S.settings=d;loadV2();renderSetting()})
+  .catch(function(e){toast(e.message)});
+}
 function renderSetting(){
  $('title').textContent='设置';
  $('topActions').innerHTML='';
@@ -1074,42 +1219,135 @@ function renderSetting(){
  function T(k,label){return '<button class="tab'+(tab===k?' on':'')+'" data-tk="set" data-tab="'+k+'">'+label+'</button>'}
  var html='<div class="tabs">'+T('sub','订阅管理')+T('out','出站节点')+T('route','目标分流')+T('dev','终端分流')+T('chain','链式代理')+T('share','共享网络')+T('dns','DNS')+T('panel','前端面板')+T('api','API')+T('core','后端设置')+'</div>';
  if(tab==='sub'){
-  S.subs=S.subs||{};
-  html+='<div class="card" style="margin-bottom:12px"><h3>新增订阅<span class="r">支持 Clash YAML / sing-box JSON / 通用 base64</span></h3>'
-   +'<div class="flex"><input id="suburl" type="text" placeholder="订阅链接" style="flex:1;min-width:200px"><input id="subname" type="text" placeholder="名称（可空）" style="width:130px"><button class="pri" data-act="addsub">添加并合并</button></div>'
-   +'<div class="hr"></div><div class="mini">订阅分享：'+(S.subs.path?('<a href="'+esc(S.subs.path)+'" target="_blank">'+esc('http://'+(location.host)+esc(S.subs.path))+'</a>'):'未生成')+' · 节点 '+((S.subs.nodes)||0)+' 个 · 更新于 '+esc(S.subs.updated||'—')+'</div></div>';
-  var srcs=(S.subs.sources)||[];
-  if(!srcs.length){html+='<div class="card"><div class="empty">还没有订阅源</div></div>'}
-  srcs.forEach(function(s){
-   html+='<div class="row"><div><div class="name">'+esc(s.name)+' <span class="badge">'+(s.count||0)+' 节点</span>'+(s.disabled?' <span class="badge y">已停用</span>':'')+'</div><div class="sub mono">'+esc(s.url)+'</div><div class="mini">更新于 '+esc(s.updated||'—')+'</div></div>'
-    +'<div class="right"><button class="sm" data-act="toggleSub" data-id="'+esc(s.id)+'">'+(s.disabled?'启用':'停用')+'</button><button class="sm" data-act="delSub" data-id="'+esc(s.id)+'">删除</button></div></div>';
+  loadSubShares();
+  var srcs=(S.subs&&S.subs.sources)||[];
+  var shares=((S.shares&&S.shares.shares)||[]);
+  var sg={};((S.subGroups||[]).forEach(function(g){sg[g.name]=g}));
+  html+='<div class="card" style="margin-bottom:12px"><h3>订阅分享<span class="r"><button class="sm" data-act="shtoggle">'+(S.shop?'收起':'展开')+'</button> <button class="pri sm" data-act="shnew">+</button></span></h3>';
+  if(!S.shop){
+   html+='<div class="mini">把已拉取的订阅单独发布成一个订阅地址发给别人；只有你在弹窗里勾选的订阅，其节点才会被放出去，不开就是默认全部。</div>';
+  }else if(!shares.length){
+   html+='<div class="empty">还没有分享链接，点右上角 + 新建一条</div>';
+  }else{
+   shares.forEach(function(sh){
+    html+='<div class="shrow"><div><div class="name">'+esc(sh.name)+' <span class="badge">'+sh.nodes+' 节点</span>'+(sh.enabled?'':' <span class="badge y">已停用</span>')+'</div>'
+     +'<div class="sub mono">'+esc(location.origin+sh.link)+'</div>'
+     +'<div class="mini">'+((sh.sources&&sh.sources.length)?('只含：'+sh.sources.join('、')):'包含全部订阅')+' · '+esc(sh.at||'')+'</div></div>'
+     +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="shtoggle1" data-id="'+esc(sh.id)+'">'+(sh.enabled?'停用':'启用')+'</button>'
+     +'<button class="sm" data-act="shcopy" data-link="'+esc(location.origin+sh.link)+'">复制</button>'
+     +'<button class="sm" data-act="shregen" data-id="'+esc(sh.id)+'">换口令</button>'
+     +'<button class="sm" data-act="shedit" data-id="'+esc(sh.id)+'">编辑</button>'
+     +'<button class="sm" data-act="shdel" data-id="'+esc(sh.id)+'">删除</button></div></div>';
+   });
+  }
+  html+='</div>';
+  html+='<div class="card"><h3>订阅<span class="r"><button class="pri sm" data-act="addsubopen">+ 添加订阅</button><button class="sm" data-act="merge">合并全部并下发</button></span></h3>';
+  if(!srcs.length)html+='<div class="empty">还没有订阅源</div>';
+  srcs.forEach(function(src){
+   var g=sg[src.name]||{},list=(S.nodes||[]).filter(function(n){return n.source===src.name});
+   html+='<div class="subcard'+(src.disabled?' off':'')+'"><div class="shead"><b>'+esc(src.name)+'</b>'
+    +'<span class="badge">订阅</span>'
+    +'<span class="badge">'+(g.ok||0)+'/'+(g.total||list.length||0)+'</span>'
+    +(g.score?('<span class="badge '+(g.score>=65?'g':(g.score>=40?'y':'r'))+'">'+g.score+' 分</span>'):'')
+    +'<span class="r mini">更新于 '+fago(src.updated)+'</span></div>'
+    +'<div class="mini">'+(src.count||list.length||0)+' 个节点 · '+(src.disabled?'已停用':'已启用')+' · '+esc(src.url||'')+'</div>'
+    +dotsFor(list,120)
+    +'<div class="sfoot">'
+    +'<button class="sm" data-act="toggleSub" data-id="'+esc(src.id)+'">'+(src.disabled?'启用':'停用')+'</button>'
+    +'<button class="sm" data-act="subtest" data-id="'+esc(src.id)+'">测速</button>'
+    +'<button class="sm" data-act="subupdate" data-id="'+esc(src.id)+'">更新</button>'
+    +'<button class="sm" data-act="subedit" data-id="'+esc(src.id)+'">编辑</button>'
+    +'<button class="sm" data-act="delSub" data-id="'+esc(src.id)+'">删除</button>'
+    +'</div></div>';
   });
-  html+='<div class="flex" style="margin-top:10px"><button class="pri" data-act="merge">合并全部并下发</button></div>';
+  html+='</div>';
  } else if(tab==='out'){
   var cur=S.status.selected||'auto';
-  html+='<div class="card"><h3>默认出口</h3><div class="flex"><select data-sel="global" style="min-width:280px">'+globalOptions(cur)+'</select></div>'
-   +'<div class="hr"></div><div class="kv"><span>内核</span><b>'+esc(S.status.core)+' '+esc(S.status.core_version||'')+'</b></div>'
-   +'<div class="kv"><span>负载均衡池</span><b>'+((S.status.balance_pool)||0)+' 个节点</b></div>'
-   +'<div class="kv"><span>运行模式</span><b>'+esc(S.status.mode_label||'')+'</b></div>'
-   +'<div class="flex" style="margin-top:10px"><select onchange="setMode(this.value)">'+['rule','global','direct'].map(function(m){return '<option value="'+m+'"'+(S.status.mode===m?' selected':'')+'>'+({rule:'规则分流',global:'全局代理',direct:'全局直连'})[m]+'</option>'}).join('')+'</select>'
-   +'<button data-act="restart">应用并重启</button></div></div>';
+  var pool=(S.status.balance_pool||0);
+  var alive=(S.nodes||[]).filter(function(n){return n.usable!==false}).length;
+  var manual=(['auto','balance','direct','follow','reject'].indexOf(cur)<0);
+  html+='<div class="card" style="margin-bottom:12px"><h3>默认出口<span class="r"><span class="badge">'+esc(outLabel(cur))+'</span></span></h3>'
+   +'<div class="mini">没被「目标分流」「终端分流」单独指派的流量，全部走这里。改完点应用，内核会重载一次配置。</div>'
+   +'<div class="flex" style="margin-top:10px"><select id="outSel" style="flex:1;min-width:240px">'+globalOptions(cur)+'</select>'
+   +'<button class="pri" data-act="setglobal">应用</button></div>'
+   +'<div class="hr"></div><div class="grid g3">'
+   +'<div><div class="mini">节点总数</div><b>'+alive+'</b></div>'
+   +'<div><div class="mini">负载均衡池</div><b>'+pool+' 个</b></div>'
+   +'<div><div class="mini">运行模式</div><b>'+esc({rule:'规则分流',global:'全局代理',direct:'全局直连'}[S.status.mode]||S.status.mode||'')+'</b></div></div></div>';
+
+  html+='<div class="card" style="margin-bottom:12px"><h3>出口组<span class="r"><span class="mini">单选，点右侧按钮切换</span></span></h3>'
+   +orow('所有 · 自动优选','自动挑延迟最低的节点，节点挂了自动换','auto',cur)
+   +orow('所有 · 负载均衡','在最快的 '+pool+' 个节点之间轮询，适合多线程下载','balance',cur)
+   +orow('所有 · 手动指定','固定走某一个节点，不自动切换','manual',cur)
+   +orow('拒绝','直接丢弃（REJECT），用于广告 / 追踪 / 挖矿域名','reject',cur)
+   +'<div class="hr"></div>'
+   +(manual?('<div class="flex"><span class="sect" style="margin:0;min-width:90px">指定节点</span><select id="outNode" style="flex:1;min-width:220px">'+globalOptions(cur)+'</select><button class="pri" data-act="setglobal">应用</button></div>')
+     :('<div class="mini">当前没有手动指定节点；选「所有 · 手动指定」后这里会出现节点下拉。</div>'))
+   +'</div>';
+
+  html+='<div class="card"><h3>按类别派出口<span class="r"><button class="sm" data-act="goroute">去目标分流</button></span></h3>'
+   +'<div class="mini">这几类流量可以在「目标分流」里各走各的出口，不影响上面的默认出口。</div>'
+   +'<div class="chips" style="margin-top:10px">'
+   +(S.groups||[]).map(function(g){return '<span class="chip">'+groupIcon(g.name)+' '+esc(g.name)+' <b>'+esc(outLabel(g.route||'follow'))+'</b></span>'}).join('')
+   +'</div></div>';
  } else if(tab==='route'){
-  html+='<div class="card"><h3>目标分流<span class="r">每类流量单独指定出口</span></h3><table><thead><tr><th>类别</th><th>规则</th><th class="r">出口</th></tr></thead><tbody>';
-  (S.groups||[]).forEach(function(g){
-   var rl=g.kind==='cn'?'geosite-cn / geoip-cn':(g.kind==='final'?'兜底（其余流量）':((g.domains||0)+' 条域名'+(g.cidrs?(' / '+g.cidrs+' 网段'):'')+(g.kind==='global'?' + 境外规则集':'')));
-   html+='<tr><td><b>'+esc(g.name)+'</b></td><td class="mini">'+esc(rl)+'</td>'
-    +'<td class="r"><select data-group="'+esc(g.name)+'" onchange="setGroupRoute(this)">'+routeOptions(g.route||'follow')+'</select></td></tr>'});
-  if(!(S.groups||[]).length)html+='<tr><td colspan="3" class="empty">没有分流类别</td></tr>';
-  html+='</tbody></table></div>';
+  if(!S.strat)loadStrat(function(){if(S.page==='setting'&&S.tab.set==='route')renderSetting()});
+  var q=(S.routeQ||'').trim().toLowerCase();
+  var gs=(S.groups||[]).slice();
+  if(q)gs=gs.filter(function(g){return (String(g.name)+' '+outLabel(g.route||'follow')).toLowerCase().indexOf(q)>=0});
+  html+='<div class="card" style="margin-bottom:12px"><h3>目标分流</h3>'
+   +'<div class="mini">每一类流量单独指定出口：选「跟随当前策略」就跟着默认出口走，选具体节点就固定走它。改动立即下发内核。</div>'
+   +'<div class="flex" style="margin-top:10px"><input type="text" placeholder="搜索类别 / 出口" value="'+esc(S.routeQ||'')+'" oninput="S.routeQ=this.value;renderSetting()" style="flex:1;min-width:140px">'
+   +'<select onchange="setStratSort(this.value)">'+opt('',[['default','默认顺序'],['name','按名称'],['rules','按规则条数'],['route','按当前出口']],stratCfg().sort)+'</select>'
+   +'<button class="sm" data-act="allfollow">全部跟随默认</button><button class="sm" data-act="strat">排序与命中</button></div></div>';
+
+  html+='<div class="card" style="margin-bottom:12px"><div class="scrollx"><table><thead><tr><th>类别</th><th class="mhide">匹配规则</th><th class="r">出口</th><th class="r mhide">生效</th></tr></thead><tbody>';
+  gs.forEach(function(g){
+   var rl=g.kind==='cn'?'geosite-cn + geoip-cn 规则集':(g.kind==='final'?'兜底：以上都没命中的流量':((g.domains||0)+' 条域名'+(g.cidrs?(' + '+g.cidrs+' 个 IP 段'):'')+(g.kind==='global'?' + 境外规则集':'')));
+   html+='<tr><td><b>'+groupIcon(g.name)+' '+esc(g.name)+'</b>'+(g.kind==='cn'?' <span class="badge">国内</span>':(g.kind==='final'?' <span class="badge">兜底</span>':(g.kind==='global'?' <span class="badge">境外</span>':'')))+'</td>'
+    +'<td class="mini mhide">'+esc(rl)+'</td>'
+    +'<td class="r"><select data-group="'+esc(g.name)+'" onchange="setGroupRoute(this)">'+routeOptions(g.route||'follow')+'</select></td>'
+    +'<td class="r mhide">'+outBadge(g.out||g.route||'follow')+'</td></tr>';
+  });
+  if(!gs.length)html+='<tr><td colspan="4" class="empty">没有匹配的类别</td></tr>';
+  html+='</tbody></table></div></div>';
+
+  html+='<div class="card"><h3>解锁能力<span class="r"><span class="badge y">只记录，不真检测</span></span></h3>'
+   +'<div class="mini">给需要原生解锁的类别（ChatGPT、Netflix、Disney+、TikTok）标一个期望值，面板只用它给节点排序提示；这一版不发起真实解锁检测，避免白刷流量。</div>'
+   +'<div class="chips" style="margin-top:10px">'
+   +['ChatGPT','Netflix','Disney+','YouTube Premium','TikTok','Spotify','Prime Video'].map(function(x){return '<span class="chip">'+esc(x)+'</span>'}).join('')
+   +'</div><div class="flex" style="margin-top:12px"><span class="sect" style="margin:0">检测周期</span>'
+   +'<select><option>每 1 天</option><option>每 3 天</option><option>每 7 天</option></select>'
+   +'<button class="sm" data-act="unlock">立即检测</button><span class="badge">空闲</span></div></div>';
  } else if(tab==='dev'){
   loadSettings();
-  var l=(S.settings&&S.settings.lists)||{};
-  html+='<div class="card"><h3>终端 / 名单分流</h3>'
-   +'<div class="sect">强制直连的 IP / 网段（每行一个，不经过代理）</div><textarea id="dcidr" rows="4" style="width:100%">'+esc((l.direct_cidrs||[]).join('\n'))+'</textarea>'
+  var l=(S.settings&&S.settings.lists)||{}, lim=(S.settings&&S.settings.limits)||{}, trs=lim.rules||[];
+  var rows={};
+  (l.direct_cidrs||[]).forEach(function(c){rows[c]=rows[c]||{};rows[c].mode='direct'});
+  (l.proxy_cidrs||[]).forEach(function(c){rows[c]=rows[c]||{};rows[c].mode='proxy'});
+  trs.forEach(function(x){rows[x.cidr]=rows[x.cidr]||{};rows[x.cidr].lim=x});
+  var names={};
+  ((S.settings&&S.settings.ui&&S.settings.ui.term_names)||[]).forEach(function(t){if(t.type==='ip'||t.type==='cidr')names[t.value]=t.name});
+  var keys=Object.keys(rows);
+  html+='<div class="card" style="margin-bottom:12px"><h3>终端分流<span class="r"><button class="pri sm" data-act="devnew">+ 添加终端规则</button></span></h3>'
+   +'<div class="mini">按来源地址决定一台设备怎么走：<b>直连</b>不进代理、<b>走代理</b>强制进代理、<b>限速</b>单独限制它的上下行。同一台设备可以既走代理又限速。</div>';
+  if(!keys.length)html+='<div class="empty" style="margin-top:12px">还没有终端规则；不配置时所有设备都按默认出口走。</div>';
+  keys.forEach(function(c){
+   var r=rows[c],nm=names[c]||'',lim2=r.lim;
+   html+='<div class="row"><div><div class="name">'+esc(nm||c)+' <span class="badge mono">'+esc(c)+'</span></div>'
+    +'<div class="sub">'+(r.mode==='direct'?'强制直连，不进内核':(r.mode==='proxy'?'强制走代理':'按默认出口'))
+    +(lim2?(' · 限速 下行 '+esc(lim2.down||0)+' / 上行 '+esc(lim2.up||0)+' kbit/s'):'')+'</div></div>'
+    +'<div class="right" style="white-space:nowrap"><button class="sm" data-act="devedit" data-cidr="'+esc(c)+'">改分流</button>'
+    +'<button class="sm" data-act="devdel" data-cidr="'+esc(c)+'">移除</button></div></div>';
+  });
+  html+='</div>';
+
+  html+='<div class="card"><h3>终端名单<span class="r"><button class="pri sm" data-act="saveLists">保存名单</button></span></h3>'
+   +'<div class="mini">批量名单适合把整个网段丢进去；细到某台设备的，用上面的终端规则。</div>'
+   +'<div class="sect">强制直连的 IP / 网段（每行一个）</div><textarea id="dcidr" rows="3" style="width:100%">'+esc((l.direct_cidrs||[]).join('\n'))+'</textarea>'
    +'<div class="sect">强制走代理的 IP / 网段</div><textarea id="pcidr" rows="3" style="width:100%">'+esc((l.proxy_cidrs||[]).join('\n'))+'</textarea>'
-   +'<div class="sect">强制直连的域名</div><textarea id="ddom" rows="3" style="width:100%">'+esc((l.direct_domains||[]).join('\n'))+'</textarea>'
-   +'<div class="sect">强制走代理的域名</div><textarea id="pdom" rows="3" style="width:100%">'+esc((l.proxy_domains||[]).join('\n'))+'</textarea>'
-   +'<div class="flex" style="margin-top:10px"><button class="pri" data-act="saveLists">保存并重启</button></div></div>';
+   +'<div class="sect">强制直连的域名</div><textarea id="ddom" rows="2" style="width:100%">'+esc((l.direct_domains||[]).join('\n'))+'</textarea>'
+   +'<div class="sect">强制走代理的域名</div><textarea id="pdom" rows="2" style="width:100%">'+esc((l.proxy_domains||[]).join('\n'))+'</textarea></div>';
  } else if(tab==='chain'){
   if(!S.chain)loadChain();
   var ch=(S.chain&&S.chain.chains)||[], nd=(S.chain&&S.chain.nodes)||[];
@@ -1264,31 +1502,49 @@ function renderSetting(){
    +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="auditpage" data-p="'+Math.max(1,(au.page||1)-1)+'">上一页</button>'
    +'<button class="sm" data-act="auditpage" data-p="'+Math.min((au.pages||1),(au.page||1)+1)+'">下一页</button></div></div>';
  } else {
-  loadV2();
+  loadV2(); loadUpd();
   var u=v2ui(), geo=(S.v2&&S.v2.geo)||{}, cores=(S.v2&&S.v2.cores)||[], plat=(S.v2&&S.v2.uname)||'';
-  html+='<div class="card" style="margin-bottom:12px"><h3>'+esc((S.status.panel_name||'Open-Box'))+' <span class="badge">v'+esc(S.status.version||'')+'</span>'
-   +'<span class="r"><a class="sm" href="https://github.com/qgao9957/opensingbox" target="_blank">GitHub</a><a class="sm" href="/admin/classic">教程</a></span></h3>'
-   +'<div class="row"><div><div class="name">本机</div><div class="sub">'+esc(plat)+' · '+esc((S.v2&&S.v2.hostname)||'')+'</div></div><div class="right"><span class="badge g">运行中</span></div></div>'
-   +'<div class="flex"><span class="sect" style="margin:0">内核切换</span><select id="coreSel" onchange="pickCore(this.value)">'
-   +cores.map(function(c){return '<option value="'+esc(c.name)+'"'+(c.current?' selected':'')+'>'+esc(c.name)+(c.installed?(' '+esc(c.version||'')):'（未安装）')+'</option>'}).join('')
-   +'</select></div>'
-   +'<div class="hr"></div><div class="kv"><span>GeoSite / GeoIP</span><b>'+esc(geo.site||0)+' 份 / '+esc(geo.ip||0)+' 份</b></div>'
-   +'<div class="kv"><span>数据更新时间</span><b>'+esc(geo.updated||u.geo_updated||'—')+'</b></div>'
-   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="updgeo">更新 Geo 数据</button></div>'
-   +'<div class="hr"></div>'
-   +'<div class="flex"><span class="badge g">内核 运行中</span><span class="badge g">面板 运行中</span><span class="sect" style="margin:0 0 0 12px">开机自启</span>'+v2sw('auto_start',u.auto_start)+'</div>'
+  var up=S.upd||{}, sb=up.singbox||{}, mh=up.mihomo||{}, pv=(up.panel_version||S.status.version||'dev');
+  var hasP=!!up.panel_has_update;
+  var pTag=up.latest||'';
+
+  var pvTxt=/^v?\d/.test(String(pv))?('v'+String(pv).replace(/^v/,'')):'开发版';
+  html+='<div class="card" style="margin-bottom:12px"><h3>opensingbox <span class="badge">'+esc(pvTxt)+'</span>'
+   +'<span class="r"><a class="sm" href="https://github.com/qgao9957/opensingbox" target="_blank" rel="noopener">GitHub</a></span></h3>'
+   +'<div class="row"><div><div class="name">项目更新</div><div class="sub">当前 '+esc(pvTxt)+(pTag?(' · 最新 '+esc(pTag)):'')+(up.checked_at?(' · 检测于 '+esc(up.checked_at)):'')+'</div></div>'
+   +'<div class="right">'+(hasP?'<span class="badge y">有新版本</span>':'<span class="badge g">已是最新</span>')+'</div></div>'
+   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="updchkforce">检查更新</button>'
+   +'<button class="sm" data-act="updpanel"'+(hasP?'':' disabled')+'>更新到 '+esc(pTag||'最新')+'</button>'
+   +(up.error?('<span class="mini" style="color:var(--y)">'+esc(up.error)+'</span>'):'')+'</div>'
+   +'<div class="mini" style="margin-top:8px">检查更新会去 GitHub Releases 读最新 tag（匿名接口每小时 60 次，别连点）；更新会替换面板二进制后自动重启面板服务。</div>'
+   +'<div class="hr"></div><div class="row"><div><div class="name">本机</div><div class="sub">'+esc(plat)+' · '+esc((S.v2&&S.v2.hostname)||'')+' · 数据目录 '+esc((S.v2&&S.v2.root)||'')+'</div></div><div class="right">'+(S.status.running?'<span class="badge g">内核运行中</span>':'<span class="badge y">内核已停止</span>')+'</div></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="badge">GeoSite '+esc(geo.site||0)+'</span><span class="badge">GeoIP '+esc(geo.ip||0)+'</span><span class="mini">数据更新 '+esc(geo.updated||u.geo_updated||'—')+'</span>'
+   +'<button class="sm" data-act="updgeo">更新 Geo 数据</button></div></div>';
+
+  html+='<div class="card" style="margin-bottom:12px"><h3>内核<span class="r"><span class="mini">官方发行版，二选一</span></span></h3>'
+   +'<div class="flex"><span class="sect" style="margin:0;min-width:76px">内核引擎</span><select id="coreSel" onchange="pickCore(this.value)">'
+   +[['singbox','sing-box'],['mihomo','mihomo']].map(function(c){
+     var got=(cores||[]).filter(function(x){return x.name===c[0]})[0]||{};
+     return '<option value="'+c[0]+'"'+(got.current?' selected':'')+'>'+c[1]+(got.installed?(' '+esc(got.version||'')):'（未安装）')+'</option>';
+   }).join('')
+   +'</select><span class="mini">切换后会用新内核重新生成配置并重启，naive 节点只有 mihomo 能跑。</span></div>';
+
+  html+='<div class="hr"></div>'+krow('sing-box','sing-box 官方发行版',sb,'singbox');
+  html+='<div class="hr"></div>'+krow('mihomo','mihomo 官方发行版（Meta 分支，支持 naive / anytls）',mh,'mihomo');
+  html+='<div class="mini" style="margin-top:10px">「检测」只比对本地内核与本面板配套版本，不发请求；「更新」按当前镜像前缀从官方 Release 拉对应架构的包，替换完自动重启内核。</div></div>';
+
+  html+='<div class="card" style="margin-bottom:12px"><h3>运行与服务<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="flex"><span class="badge'+(S.status.running?' g':' y')+'">内核 '+(S.status.running?'运行中':'已停止')+'</span><span class="badge g">面板 运行中</span>'
+   +'<span class="sect" style="margin:0 0 0 12px">开机自启</span>'+v2sw('auto_start',u.auto_start)+'</div>'
    +'<div class="flex" style="margin-top:10px"><button data-act="start">启动</button><button data-act="stop">停止</button><button data-act="restart">重启</button></div>'
    +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0">自动重启</span>'+v2sw('auto_restart.on',u.auto_restart&&u.auto_restart.on)+'<span class="mini">每</span>'+v2txt('auto_restart.days',(u.auto_restart&&u.auto_restart.days)||1,'',60)+'<span class="mini">天</span>'+v2txt('auto_restart.time',(u.auto_restart&&u.auto_restart.time)||'04:00','04:00',80)+'</div>'
-   +'<div class="flex" style="margin-top:10px"><button class="sm" data-act="updcheck">检查更新</button><span class="sect" style="margin:0 0 0 8px">自动更新</span>'+v2sw('auto_update.on',u.auto_update&&u.auto_update.on)+'<span class="mini">每</span>'+v2txt('auto_update.days',(u.auto_update&&u.auto_update.days)||1,'',60)+'<span class="mini">天</span>'+v2txt('auto_update.time',(u.auto_update&&u.auto_update.time)||'04:00','04:00',80)+'</div>'
-   +'<div class="flex" style="margin-top:10px"><button data-act="updpanel">更新面板</button><button data-act="updcore">更新内核</button><button class="pri" data-act="updall">一键全部更新</button></div>'
-   +'<div id="updbox" class="mini" style="margin-top:8px">当前 v'+esc(S.status.version||'')+' · 数据目录 '+esc((S.v2&&S.v2.root)||'')+'</div>'
-   +'<div class="flex" style="margin-top:10px"><button class="pri sm" data-act="saveV2">保存</button></div></div>'
+   +'<div class="flex" style="margin-top:10px"><span class="sect" style="margin:0">自动更新</span>'+v2sw('auto_update.on',u.auto_update&&u.auto_update.on)+'<span class="mini">每</span>'+v2txt('auto_update.days',(u.auto_update&&u.auto_update.days)||1,'',60)+'<span class="mini">天</span>'+v2txt('auto_update.time',(u.auto_update&&u.auto_update.time)||'04:00','04:00',80)+'</div></div>';
 
-  +'<div class="card" style="margin-bottom:12px"><h3>路由器标识<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
-   +'<div class="mini" style="margin-bottom:8px">共享网络的节点、本地分流的配置卡片都显示这里的图标、名称和地区。</div>'
+  html+='<div class="card" style="margin-bottom:12px"><h3>路由器标识<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+   +'<div class="mini" style="margin-bottom:8px">共享网络的节点、本地分流卡片都显示这里的图标、名称和地区。</div>'
    +'<div class="flex"><span class="sect" style="margin:0;min-width:80px">图标</span>'+v2sel('ident.icon',[['router','路由器'],['box','盒子'],['pi','树莓派']],120)
    +'<span class="sect" style="margin:0 0 0 12px">名称</span>'+v2txt('ident.name',(u.ident&&u.ident.name)||'','',140)
-   +'<span class="sect" style="margin:0 0 0 12px">地区</span>'+v2sel('ident.region',[['auto','自动：判断中'],['cn','中国'],['hk','香港'],['jp','日本'],['us','美国']],140)+'</div></div>'
+   +'<span class="sect" style="margin:0 0 0 12px">地区</span>'+v2sel('ident.region',[['auto','自动判断'],['cn','中国'],['hk','香港'],['jp','日本'],['us','美国']],140)+'</div></div>'
 
   +'<div class="card" style="margin-bottom:12px"><h3>进内核前的行为<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
    +'<div class="row"><div><div class="name">直连不进内核</div><div class="sub">能在入口确认直连的流量绕过内核，不计入连接和流量统计；按域名分流需开启 FakeIP。</div></div><div class="right">'+v2sw('direct_bypass',u.direct_bypass)+'</div></div>'
@@ -1306,7 +1562,7 @@ function renderSetting(){
    +'<select id="tunstack">'+opt('',[['gvisor','gvisor'],['system','system'],['mixed','mixed']],(S.v2&&S.v2.tun&&S.v2.tun.stack)||'gvisor')+'</select>'
    +'<input id="tunmtu" type="number" value="'+esc((S.v2&&S.v2.tun&&S.v2.tun.mtu)||9000)+'" style="width:110px"><button class="sm" data-act="saveTun">应用</button></div></div>'
 
-  +'<div class="card" style="margin-bottom:12px"><h3>测速与带宽<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
+  +'<div class="card" style="margin-bottom:12px"><h3>测速与评分<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
    +'<div class="sect">测速地址</div><div class="flex">'+v2txt('speed_url',u.speed_url,'http://www.gstatic.com/generate_204',0)+'</div>'
    +'<div class="sect">直连测速地址</div><div class="flex">'+v2txt('speed_direct',u.speed_direct,'',0)+'</div>'
    +'<div class="sect">可接受状态码</div><div class="flex">'+v2txt('speed_codes',u.speed_codes,'留空 = 不限，例如 200-299',0)+'</div>'
@@ -1316,12 +1572,10 @@ function renderSetting(){
    +'<div class="flex" style="margin-top:10px"><span class="mini">测速站点</span>'+v2sel('bw_site',[['cloudflare','Cloudflare'],['custom','自定义']],140)
    +v2txt('bw_custom',u.bw_custom,'https://speed.example.com/100mb.bin',0)+'</div>'
    +'<div class="hr"></div><div class="sect">评分权重（%）</div><div class="flex">'
-   +'<span class="mini">延时</span>'+v2txt('w_delay',u.w_delay,'',60)+'<span class="mini">带宽</span>'+v2txt('w_bw',u.w_bw,'',60)+'<span class="mini">抖动</span>'+v2txt('w_jitter',u.w_jitter,'',60)+'</div>'
+   +'<span class="mini">延时</span>'+v2txt('w_delay',u.w_delay,'',60)+'<span class="mini">带宽</span>'+v2txt('w_bw',u.bw_bw,'',60)+'<span class="mini">抖动</span>'+v2txt('w_jitter',u.w_jitter,'',60)+'</div>'
    +'<div class="flex" style="margin-top:10px"><span class="mini">自动健康检测</span>'+v2txt('health_min',u.health_min,'',70)+'<span class="mini">分钟（0 = 关，只测优选池）</span><button class="sm" data-act="goscore">去评分页</button></div>'
    +'<div class="sect">业务优选</div><div class="flex"><span class="mini">可靠性衰减</span>'+v2txt('decay_min',u.decay_min,'',60)+'<span class="mini">分钟</span>'
-   +'<span class="mini">可信度效期</span>'+v2txt('ttl_sec',u.ttl_sec,'',60)+'<span class="mini">秒</span></div>'
-   +'<div class="sect">解锁检测</div><div class="flex"><span class="mini">周期</span><select><option>每 1 天</option><option>每 3 天</option><option>每 7 天</option></select><button class="sm" data-act="unlock">立即检测</button><span class="badge">空闲</span></div>'
-   +'<div class="mini" style="margin-top:6px">当前没有启用解锁能力匹配的目标分流；在任意目标分流开启后即可配置周期并自动按需去重检测。</div></div>'
+   +'<span class="mini">可信度效期</span>'+v2txt('ttl_sec',u.ttl_sec,'',60)+'<span class="mini">秒</span></div></div>'
 
   +'<div class="card" style="margin-bottom:12px"><h3>数据与时区<span class="r"><button class="pri sm" data-act="saveV2">保存</button></span></h3>'
    +'<div class="flex"><span class="sect" style="margin:0">分析数据保留时长</span>'+v2txt('retention_months',u.retention_months,'',70)+'<span class="mini">个月（1~36）</span></div>'
@@ -1561,6 +1815,39 @@ function act(name,d,el){
  if(name==='termdel'){TERM=termCollect();TERM.splice(Number(d.i),1);termPaint();return}
  if(name==='termsave'){var list=termCollect();saveUI({term_names:list},function(){toast('已保存 '+list.length+' 条映射');closeModal();api('/api/conns').then(function(x){S.conns=x.conns||[];paintConns()})});return}
  if(name==='closeconn'){api('/api/conns?id='+encodeURIComponent(d.id),'DELETE').then(function(){toast('已断开');api('/api/conns').then(function(x){S.conns=x.conns||[];paintConns()})}).catch(function(e){toast(e.message)});return}
+ if(name==='shtoggle'){S.shop=!S.shop;renderSetting();return}
+ if(name==='shnew'){shModal('');return}
+ if(name==='shedit'){shModal(d.id);return}
+ if(name==='shsave'){
+  var picks=[];Array.prototype.forEach.call(document.querySelectorAll('#subform input,#modal input[data-sub]'),function(el){if(el.dataset.sub&&el.checked)picks.push(el.dataset.sub)});
+  var nm=($('shname')?$('shname').value.trim():'');
+  var id=d.id||'';
+  api('/api/v2/subshare','POST',{action:id?'update':'create',id:id,name:nm,sources:picks}).then(function(){toast('已保存');closeModal();loadSubShares()}).catch(function(e){toast(e.message)});return}
+ if(name==='shtoggle1'){api('/api/v2/subshare','POST',{action:'toggle',id:d.id}).then(function(){loadSubShares()}).catch(function(e){toast(e.message)});return}
+ if(name==='shregen'){if(!confirm('换口令后旧地址立即失效，继续？'))return;api('/api/v2/subshare','POST',{action:'regen',id:d.id}).then(function(){toast('已换新口令');loadSubShares()}).catch(function(e){toast(e.message)});return}
+ if(name==='shdel'){if(!confirm('删除这条分享？'))return;api('/api/v2/subshare','POST',{action:'del',id:d.id}).then(function(){toast('已删除');loadSubShares()}).catch(function(e){toast(e.message)});return}
+ if(name==='shcopy'){shareCopy(d.link);return}
+ if(name==='addsubopen'){S.subtab='sub';openAddSub();return}
+ if(name==='subtab'){S.subtab=d.s;paintSubForm();return}
+ if(name==='subaddmulti'){
+  var raw=($('surls')?$('surls').value:'').split('\n').map(function(x){return x.trim()}).filter(Boolean);
+  var nm2=($('sname')?$('sname').value.trim():'');
+  if(!raw.length){toast('先填订阅链接');return}
+  var step=function(i){
+   if(i>=raw.length){toast('已添加 '+raw.length+' 条，开始合并…');closeModal();api('/api/subs','POST',{action:'merge'}).then(function(){toast('合并完成');refresh()}).catch(function(e){toast(e.message)});return}
+   api('/api/subs','POST',{action:'add',url:raw[i],name:nm2?((raw.length>1?nm2+'-'+(i+1):nm2)):''}).then(function(){step(i+1)}).catch(function(e){toast('第 '+(i+1)+' 条失败：'+e.message);step(i+1)});
+  };step(0);return}
+ if(name==='nodeadd'){
+  var txt=($('ntext')?$('ntext').value.trim():''),nn=($('nname')?$('nname').value.trim():'');
+  if(!txt){toast('先粘贴节点');return}
+  api('/api/subs','POST',{action:'links',text:txt,name:nn}).then(function(r){toast('导入 '+((r&&r.added)||0)+' 个节点'+(r&&r.warn?('（'+r.warn+'）'):''));closeModal();refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='subtest'){
+  var tags=(S.nodes||[]).filter(function(n){return n.source===(d.id||d.name)}).map(function(n){return n.tag});
+  var src=((S.subs&&S.subs.sources)||[]).filter(function(x){return x.id===d.id})[0]||{};
+  var byName=(S.nodes||[]).filter(function(n){return n.source===src.name}).map(function(n){return n.tag});
+  api('/api/latency','POST',{mode:'tcp',tags:byName.length?byName:tags}).then(function(){toast('测速完成');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='subupdate'){toast('重新拉取全部订阅…');api('/api/subs','POST',{action:'merge'}).then(function(){toast('已更新');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='subedit'){toast('订阅改名/改地址下一版做，现在删掉重加最快');return}
  if(name==='addsub'){var u=$('suburl').value.trim(),n=$('subname').value.trim();if(!u){toast('先填订阅链接');return}
   toast('拉取订阅…');api('/api/subs','POST',{action:'add',url:u,name:n}).then(function(){return api('/api/subs','POST',{action:'merge'})}).then(function(){toast('已合并');refresh();renderSetting()}).catch(function(e){toast(e.message)});return}
  if(name==='merge'){toast('合并中…');api('/api/subs','POST',{action:'merge'}).then(function(){toast('已更新节点');refresh()}).catch(function(e){toast(e.message)});return}
@@ -1579,6 +1866,36 @@ function act(name,d,el){
  if(name==='pickimport'){$('impfile').click();return}
  if(name==='saveTun'){api('/api/settings','PUT',{tun:{address:$('tunaddr').value.trim(),stack:$('tunstack').value,mtu:Number($('tunmtu').value||0)}}).then(function(){toast('TUN 参数已应用');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='updgeo'){toast('Geo 数据随内核更新一起拉取，正在更新内核…');api('/api/update','POST',{core:true,force:true}).then(function(){toast('内核与 Geo 数据已更新');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='setglobal'){
+  var v=d.v||($('outNode')?$('outNode').value:($('outSel')?$('outSel').value:''));
+  if(v==='manual'){toast('先在下面选一个节点再应用');return}
+  if(!v){toast('没取到出口');return}
+  api('/api/nodes/select','POST',{tag:v}).then(function(){toast('默认出口已切换');refresh()}).catch(function(e){toast(e.message)});return}
+ if(name==='goroute'){S.tab.set='route';renderSetting();return}
+ if(name==='allfollow'){
+  var gl=(S.groups||[]).map(function(g){return g.name});
+  var step=function(i){
+   if(i>=gl.length){toast('已全部跟随默认出口');refresh();return}
+   api('/api/traffic','POST',{group:gl[i],out:'follow'}).then(function(){step(i+1)}).catch(function(e){toast(gl[i]+'：'+e.message);step(i+1)});
+  };if(!gl.length){toast('没有分流类别');return}step(0);return}
+ if(name==='devnew'){loadSettings();setTimeout(function(){devModal('')},120);return}
+ if(name==='devedit'){devModal(d.cidr);return}
+ if(name==='devdel'){devDel(d.cidr);return}
+ if(name==='dvmode'){d.mode=d.m;var b=document.querySelectorAll('[data-act=dvmode]');Array.prototype.forEach.call(b,function(x){x.className='sm'+(x.dataset.m===d.m?' pri':'')});var sv=document.querySelector('[data-act=devsave]');if(sv)sv.dataset.mode=d.m;return}
+ if(name==='devsave'){devSave(el);return}
+ if(name==='updchkforce'){toast('检查中…');loadUpd(true);return}
+ if(name==='updkernel'){
+  var k=d.k||'singbox';
+  if(!confirm('从官方 Release 更新 '+k+' 并重启内核？'))return;
+  toast('正在更新 '+k+'…');
+  api('/api/update','POST',{core:true,core_name:k,force:true}).then(function(r){
+   var ls=(r&&r.logs)||[];toast(k+' 更新完成'+(ls.length?('：'+String(ls[ls.length-1])):''));
+   loadUpd();refresh();
+  }).catch(function(e){toast('更新失败：'+e.message)});return}
+ if(name==='updpanel'){
+  if(!confirm('更新面板会替换当前二进制并重启面板服务，继续？'))return;
+  toast('更新面板中…');
+  api('/api/update','POST',{panel:true,force:true}).then(function(){toast('面板已更新，正在重启');loadUpd()}).catch(function(e){toast('失败：'+e.message)});return}
  if(name==='unlock'){toast('当前没有启用解锁匹配的分流，先到「目标分流」开启');return}
  if(name==='strat'){openStrat();return}
  if(name==='scorefilter'){S.scoreFilter=d.sub||'';renderScore();return}
