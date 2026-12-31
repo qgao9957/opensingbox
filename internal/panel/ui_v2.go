@@ -295,7 +295,7 @@ html[data-theme=light] .toast{background:#16202c;border-color:#2b3a4a;color:#e9e
 <div class="modal" id="modal"><div class="mbox" id="mbox"></div></div>
 <div class="toast" id="toast"></div>
 <script>
-var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1,chain:null,share:null,logQ:'',logLevel:'info',pxy:'',pxyQ:''};
+var S={page:'overview',tab:{proxy:'policy',conn:'conn',set:'sub'},status:{},nodes:[],groups:[],subGroups:[],subs:{},settings:{},overview:{},probes:[],conns:[],timer:null,connGroup:'none',filter:'',logText:'',strat:null,score:null,scoreFilter:'',scoreSort:'score',api:null,audit:null,apiAt:0,apiQ:'',apiType:'',apiGroup:'',apiPage:1,chain:null,share:null,logQ:'',logLevel:'info',pxy:'',pxyQ:'',cexp:'',csub:'none'};
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(m){var t=$('toast');t.textContent=m;t.className='toast on';setTimeout(function(){t.className='toast'},2200)}
@@ -920,7 +920,7 @@ function paintConns(){
    var src=c.sname?('<div class="term">'+esc(c.sname)+'</div><div class="mono mini">'+esc(c.source||'-')+'</div>'):('<div class="mono">'+esc(c.source||'-')+'</div>');
    h+='<tr><td>'+src+'<div class="mini">'+esc((c.host||c.ip||'')+':'+(c.port||''))+' · '+esc(c.network||'')+'</div></td>'
     +'<td><span class="badge">'+esc(c.chain||'-')+'</span><div class="mini">'+esc((c.rule||'')+(c.payload?' ('+c.payload+')':''))+'</div></td>'
-    +'<td class="r">'+fb(c.down)+' / '+fb(c.up)+'</td><td class="r"><button class="sm" data-act="closeconn" data-id="'+esc(c.id)+'">✕</button></td></tr>'});
+    +'<td class="r">'+fb(c.down)+' / '+fb(c.up)+'</td><td class="r" style="white-space:nowrap"><button class="sm" data-act="chg" data-g="'+esc(c.chain||'')+'" data-t="'+esc(c.host||c.ip||'')+'">改分流</button> <button class="sm" data-act="closeconn" data-id="'+esc(c.id)+'">✕</button></td></tr>'});
   if(!list.length)h+='<tr><td colspan="4" class="empty">没有连接</td></tr>';
   h+='</tbody></table></div>';
   box.innerHTML=h;return;
@@ -930,13 +930,69 @@ function paintConns(){
   var k=S.connGroup==='src'?(c.source||'未知'):(c.host||c.ip||'未知');
   if(!g[k])g[k]={k:k,n:0,dn:0,up:0,items:[],name:(S.connGroup==='src'?(c.sname||''):'')};g[k].n++;g[k].dn+=c.down||0;g[k].up+=c.up||0;g[k].items.push(c)});
  var arr=Object.keys(g).map(function(k){return g[k]}).sort(function(a,b){return b.dn-a.dn});
- var h2='<div class="card"><table><thead><tr><th>'+(S.connGroup==='src'?'终端':'目标')+'</th><th class="r">连接</th><th class="r">下行 / 上行</th></tr></thead><tbody>';
+ var h2='<div class="card"><table><thead><tr><th>'+(S.connGroup==='src'?'终端':'目标')+'</th><th class="r">连接</th><th class="r">下行 / 上行</th><th></th></tr></thead><tbody>';
  arr.slice(0,200).forEach(function(x){
   var cell=x.name?('<div class="term">'+esc(x.name)+'</div><div class="mono mini">'+esc(x.k)+'</div>'):('<div class="mono">'+esc(x.k)+'</div>');
-  h2+='<tr><td>'+cell+'</td><td class="r">'+x.n+'</td><td class="r">'+fb(x.dn)+' / '+fb(x.up)+'</td></tr>'});
+  var open=(S.connGroup==='src'&&S.cexp===x.k);
+  h2+='<tr data-act="cexp" data-k="'+esc(x.k)+'" style="cursor:pointer"><td>'+cell+'</td><td class="r">'+x.n+'</td><td class="r">'+fb(x.dn)+' / '+fb(x.up)+'</td>'
+   +'<td class="r mini">'+(S.connGroup==='src'?(open?'▾':'▸'):'')+'</td></tr>';
+  if(open){
+   var sub=connSub(x.items);
+   h2+='<tr><td colspan="4" style="background:var(--card2)"><div class="tabs2">'
+    +[['none','不分组'],['route','按分流'],['dst','按目标']].map(function(t){return '<button class="tab2'+(S.csub===t[0]?' on':'')+'" data-act="csub" data-s="'+t[0]+'">'+t[1]+'</button>'}).join('')
+    +'</div>'+sub+'</td></tr>';
+  }});
  if(!arr.length)h2+='<tr><td colspan="3" class="empty">没有连接</td></tr>';
  h2+='</tbody></table></div>';
  box.innerHTML=h2;
+}
+/* 展开某个终端后的内层列表：不分组 / 按分流 / 按目标 */
+function connSub(items){
+ var mode=S.csub||'none';
+ if(mode==='none'){
+  var h='<table><thead><tr><th>目标</th><th>分流结果</th><th class="r">进 / 出</th><th></th></tr></thead><tbody>';
+  (items||[]).slice(0,120).forEach(function(c){
+   h+='<tr><td class="mono mini">'+esc((c.host||c.ip||'')+':'+(c.port||''))+'</td><td><span class="badge">'+esc(c.chain||'-')+'</span><div class="mini">'+esc(c.rule||'')+'</div></td>'
+    +'<td class="r mini">'+fb(c.up)+' / '+fb(c.down)+'</td><td class="r"><button class="sm" data-act="closeconn" data-id="'+esc(c.id)+'">✕</button></td></tr>';
+  });
+  return h+'</tbody></table>';
+ }
+ var g={};
+ (items||[]).forEach(function(c){
+  var k=mode==='route'?(c.chain||'直连'):(c.host||c.ip||'未知');
+  if(!g[k])g[k]={k:k,n:0,up:0,dn:0};g[k].n++;g[k].up+=c.up||0;g[k].dn+=c.down||0;
+ });
+ var arr=Object.keys(g).map(function(k){return g[k]}).sort(function(a,b){return b.dn-a.dn});
+ var t='<table><thead><tr><th>'+(mode==='route'?'分流结果':'目标')+'</th><th class="r">连接</th><th class="r">进 / 出</th></tr></thead><tbody>';
+ arr.forEach(function(x){t+='<tr><td class="mini">'+esc(x.k)+'</td><td class="r">'+x.n+'</td><td class="r mini">'+fb(x.up)+' / '+fb(x.dn)+'</td></tr>'});
+ return t+'</tbody></table>';
+}
+/* 改分流：就地弹窗，直接改这一类流量的出口 */
+function chgModal(gname,target){
+ var groups=(S.groups||[]).slice();
+ var h='<h3>改分流<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3>'
+  +'<div class="mini">目标 '+(target?'<b>'+esc(target)+'</b>':'—')+(gname?(' · 当前走 <b>'+esc(gname)+'</b>'):'')+'。选一类分流就能改它整体的出口，立刻对新连接生效，已建立的连接不动。</div>'
+  +'<div class="pchips" style="margin-top:10px">';
+ groups.forEach(function(g){
+  h+='<div class="pchip'+(g.name===gname?' on':'')+'" data-act="chgset" data-g="'+esc(g.name)+'"><b>'+groupIcon(g.name)+' '+esc(g.name)+'</b><span class="mini">'+esc(outNameCN(g.route||'follow'))+'</span></div>';
+ });
+ h+='</div>';
+ openModal(h);
+}
+function chgSetModal(name){
+ var g=(S.groups||[]).filter(function(x){return x.name===name})[0]||{name:name,route:'follow'};
+ var cur=g.route||'follow';
+ var pinned=['follow','direct','auto','balance','reject'].indexOf(cur)<0?cur:'';
+ var h='<h3>'+esc(name)+' 的出口<span class="r"><button class="sm" data-act="closemodal">✕</button></span></h3><div class="pchips">';
+ [['direct','直连'],['auto','所有-自动'],['reject','拒绝']].forEach(function(o){
+  h+='<div class="pchip'+(cur===o[0]?' on':'')+'" data-act="chgout" data-g="'+esc(name)+'" data-o="'+o[0]+'"><b>'+o[1]+'</b>'+(cur===o[0]?'<span class="badge g">当前</span>':'')+'</div>';
+ });
+ h+='</div><div class="sect" style="margin-top:10px">或者指定一个节点</div><div class="ncards">';
+ (S.nodes||[]).slice(0,60).forEach(function(n){
+  h+='<div class="ncard'+(n.tag===pinned?' on':'')+'" data-act="chgout" data-g="'+esc(name)+'" data-o="'+esc(n.tag)+'"><b>'+esc(n.tag)+'</b><span class="mini">'+(eff(n)?eff(n)+'ms':'未测速')+'</span></div>';
+ });
+ h+='</div><div class="flex" style="margin-top:12px"><button data-act="chg" data-g="'+esc(name)+'" data-t="">返回分流列表</button><button data-act="closemodal">取消</button></div>';
+ openModal(h);
 }
 function paintRules(txt){
  var box=$('routebox');if(!box)return;
@@ -1492,6 +1548,11 @@ function act(name,d,el){
   }).catch(function(e){toast(e.message)});return}
  if(name==='tcp'||name==='real'){toast('测速中…');api('/api/latency','POST',{mode:name,tags:[]}).then(function(){toast('测速完成');refresh()}).catch(function(e){toast(e.message)});return}
  if(name==='connrefresh'||name==='logrefresh'){if(name==='logrefresh'&&S.tab.conn==='log'){paintLogs();return}renderConn();return}
+ if(name==='chg'){chgModal(d.g||'',d.t||'');return}
+ if(name==='chgset'){chgSetModal(d.g);return}
+ if(name==='chgout'){api('/api/traffic','POST',{group:d.g,out:d.o}).then(function(r){closeModal();toast('已切换 '+d.g+(r&&r.warn?('（'+r.warn+'）'):''));refresh()}).catch(function(e){toast('失败：'+e.message)});return}
+ if(name==='cexp'){S.cexp=(S.cexp===d.k?'':d.k);paintConns();return}
+ if(name==='csub'){S.csub=d.s;paintConns();return}
  if(name==='pxy'){S.pxy=(S.pxy===d.g?'':d.g);renderProxy();return}
  if(name==='pxyset'){if(d.o==='manual'){toast('在下面节点里点一个，就钉在这个节点上');return}
   api('/api/traffic','POST',{group:d.g,out:d.o}).then(function(r){toast('已切换 '+d.g+(r&&r.warn?('（'+r.warn+'）'):''));refresh()}).catch(function(e){toast('失败：'+e.message)});return}
