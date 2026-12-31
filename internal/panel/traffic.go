@@ -101,7 +101,7 @@ func (sv *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "未知的流量类别：" + group})
 		return
 	}
-	if out != core.RouteFollow && out != "direct" && out != "auto" && out != "balance" {
+	if out != core.RouteFollow && out != "direct" && out != "auto" && out != "balance" && out != "reject" {
 		ok := false
 		for _, t := range nodeTags(s) {
 			if t == out {
@@ -110,7 +110,7 @@ func (sv *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !ok {
-			writeJSON(w, 400, map[string]any{"error": "出口只能是 follow / direct / auto / balance 或某个节点"})
+			writeJSON(w, 400, map[string]any{"error": "出口只能是 follow / direct / auto / balance / reject 或某个节点"})
 			return
 		}
 	}

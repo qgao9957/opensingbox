@@ -400,6 +400,12 @@ func GroupOutbound(routes map[string]string, g TrafficGroup, fallback string, na
 		return fallback
 	case "direct":
 		return "direct"
+	case "reject":
+		// 拒绝：mihomo 用内置 REJECT 策略，sing-box 用配置里的 block 出站
+		if withBalance {
+			return "REJECT"
+		}
+		return "block"
 	case "auto":
 		return "auto"
 	case "balance":
