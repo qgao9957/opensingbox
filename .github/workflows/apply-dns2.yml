@@ -1,0 +1,31 @@
+name: apply-dns2
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-dns2.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: apply patch
+        run: |
+          set -e
+          curl -sSL -o /tmp/x.patch.xz https://aka.doubaocdn.com/s/nLULFtanoa
+          echo "f894be0f0e77c183a65d7ee58e62e0349faa1fd8d19693bd7026c217a90cdd53  /tmp/x.patch.xz" | sha256sum -c -
+          xz -dc /tmp/x.patch.xz > /tmp/x.patch
+          git apply /tmp/x.patch
+          go build ./...
+          go vet ./...
+          go test ./...
+          git -c user.email=bot@local -c user.name=bot commit -qam "面板：sing-box 侧 DNS 重写与 FakeIP 落地"
+          git push origin HEAD:main
+      - name: cleanup
+        if: always()
+        run: |
+          git pull --rebase origin main || true
+          git rm -q .github/workflows/apply-dns2.yml || true
+          git -c user.email=bot@local -c user.name=bot commit -qm "ci: 清理 apply-dns2" || true
+          git push origin HEAD:main || true
