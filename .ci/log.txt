@@ -1,0 +1,36 @@
+=== head ===
+3b6fc1a ci: 撤出工作流改动后只推代码
+d58929e ci: 只推代码修复（避开 workflows 权限）
+Checking patch .github/workflows/apply-opwrt16.yml...
+Falling back to direct application...
+Checking patch .github/workflows/openwrt-package.yml...
+Applied patch to '.github/workflows/openwrt-package.yml' cleanly.
+Checking patch CHANGELOG.md...
+Applied patch to 'CHANGELOG.md' cleanly.
+Checking patch internal/panel/ui_v2.go...
+Applied patch to 'internal/panel/ui_v2.go' cleanly.
+Applied patch .github/workflows/apply-opwrt16.yml cleanly.
+Applied patch .github/workflows/openwrt-package.yml cleanly.
+Applied patch CHANGELOG.md cleanly.
+Applied patch internal/panel/ui_v2.go cleanly.
+apply_rc=0
+=== build ===
+build_rc=0
+=== vet ===
+vet_rc=0
+=== 撤出工作流改动 ===
+M  CHANGELOG.md
+M  internal/panel/ui_v2.go
+=== commit ===
+commit_rc=0
+=== files in commit ===
+37233c6 面板：修设置页无限重绘导致页签点不动、连接页路由规则空白
+ CHANGELOG.md            | 12 ++++++++++++
+ internal/panel/ui_v2.go | 31 ++++++++++++++++++++++++-------
+ 2 files changed, 36 insertions(+), 7 deletions(-)
+=== push ===
+To https://github.com/qgao9957/opensingbox
+   3b6fc1a..37233c6  HEAD -> main
+push_rc=0
+=== remote ===
+37233c6aba0d437b78aa1a02a55a7e4753725324	refs/heads/main
